@@ -2,7 +2,9 @@
 
 An end-to-end data pipeline that turns raw application event logs into a trusted, analytics-ready star schema, built on a **medallion lakehouse** (bronze → silver → gold) with **Kafka**, **DuckLake**, **dbt**, and **Airflow**.
 
-> 🚧 **Status:** in progress. Sprint 1 (setup) and Sprint 2 (ingestion) are underway. See [Roadmap](#-roadmap).
+> ✅ **Status:** v1 complete. Kafka → DuckLake → dbt → Airflow, running end to end with one trigger. A scale-out v2 (Spark + Iceberg) is next. See [Roadmap](#-roadmap).
+
+![Architecture](docs/architecture_v1.png)
 
 ---
 
@@ -10,7 +12,7 @@ An end-to-end data pipeline that turns raw application event logs into a trusted
 
 A mobile and web app logs every user action separately: opening the app, searching, viewing an item, adding to cart, checking out, purchasing. The raw logs are messy (duplicates, missing user IDs, late events, inconsistent formats) and analysts can't answer business questions from them directly.
 
-**Goal:** build a pipeline that ingests the raw events, cleans them, and models them into a star schema that answers questions like *"What is our conversion funnel by device?"* and *"How many new users come back within 7 days?"*
+**Goal:** build a pipeline that ingests the raw events, cleans them, and models them into a star schema that answers questions like *"What is our conversion funnel by device?"* and *"How many new users come back?"*
 
 ---
 
@@ -18,33 +20,41 @@ A mobile and web app logs every user action separately: opening the app, searchi
 
 ```mermaid
 flowchart LR
-  A[Event generator<br/>Python] --> B[Kafka<br/>topic: app_events]
-  B --> C[Consumer<br/>Python]
+  A[Event generator<br/>Python] --> B[Kafka<br/>app_events, 3 partitions]
+  B --> C[Loader<br/>consume_to_bronze.py]
   C --> D[(Bronze<br/>raw_events)]
-  D --> E[dbt + DuckDB<br/>clean, dedupe]
+  D --> E[dbt silver<br/>incremental, per date]
   E --> F[(Silver<br/>events_clean)]
-  F --> G[dbt models<br/>+ tests]
-  G --> H[(Gold<br/>star schema)]
-  H --> I[Analyst SQL]
-  J[Airflow] -.-> C
+  F --> G[dbt gold<br/>star schema + tests]
+  G --> H[(Gold<br/>fact_events, dims, fct_sessions)]
+  H --> I[Analyst SQL<br/>5 questions]
+  J[Airflow DAG<br/>@daily] -.-> C
   J -.-> E
   J -.-> G
 ```
 
 | Layer | What it holds | Written by |
 |---|---|---|
-| **Bronze** | Raw events exactly as received (all fields as strings + original JSON + Kafka metadata). Append-only, never edited. | Python consumer via `pyducklake` |
-| **Silver** | Cleaned events: deduplicated, typed timestamps, standardized values, invalid rows flagged | dbt |
-| **Gold** | Star schema (facts + dimensions) for analytics | dbt |
+| **Bronze** | Raw events exactly as received (all fields as strings + original JSON + Kafka partition/offset/timestamp). Append-only, never edited. | Python loader via `pyducklake` |
+| **Silver** | One row per `event_id`: deduplicated, timestamps parsed from 3 formats into UTC, values standardized, missing users flagged | dbt (incremental, `delete+insert` per `event_date`) |
+| **Gold** | Star schema: `fact_events`, `dim_user`, `dim_item`, `dim_date`, plus `fct_sessions` | dbt (tables + 22 data tests) |
 
-All three layers live in a single **DuckLake** catalog (Parquet data files + SQL metadata catalog), which gives ACID transactions, snapshots, and time travel.
+All three layers live in a single **DuckLake** catalog (Parquet data files + a SQL metadata catalog), which gives ACID transactions, snapshots, and time travel.
+
+An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_build_silver → dbt_build_gold` once a day, with retries. dbt tests run inside each step, so a data-quality failure stops the run before gold.
+
+![Airflow grid](docs/airflow_grid.png)
 
 ### Key design decisions
 - **ELT, not ETL:** land raw data first, transform inside the lakehouse. Bronze can always be replayed.
-- **Bronze stores strings only:** a malformed timestamp can never break ingestion. Parsing happens in silver.
-- **At-least-once delivery:** Kafka offsets are committed only *after* a batch is written to bronze. Possible duplicates are removed in silver by `event_id`.
-- **Idempotent reruns:** each pipeline run processes one date. Rerunning a date overwrites it instead of appending duplicates.
-- **Single-node first:** at this data volume, DuckDB is faster and far lighter than Spark. A Spark + Iceberg version is planned as v2 for comparison (see [Roadmap](#-roadmap)).
+- **Bronze stores strings only:** a malformed value can never break ingestion. Parsing happens in silver.
+- **At-least-once delivery:** Kafka offsets are committed only *after* a batch is written to bronze. A crash re-reads the batch instead of losing it, and silver removes the resulting duplicates by `event_id`.
+- **Idempotent, date-based reruns:** silver is an incremental dbt model that rebuilds `run_date − 2 days … run_date` with `delete+insert` on `event_date`. Rerunning or backfilling a date replaces it instead of appending. The 2-day lookback catches late-arriving events. Anything older is picked up by a `--full-refresh`.
+- **Format-aware timestamp parsing:** each of the 3 raw formats is detected before parsing (a plain cast silently reads `YYYY/MM/DD` in the machine's local time zone). Verified: 0 mismatches against Kafka's own timestamps.
+- **Unknown member:** events with no `user_id` point to `user_key = '-1'` in `dim_user`, so joins never drop facts.
+- **One writer at a time:** the DuckLake catalog is a single DuckDB file, so the DAG uses `max_active_runs=1`.
+- **Isolated dependencies:** the Airflow image runs project code from a separate virtualenv, so dbt and pyducklake can't conflict with Airflow's own packages.
+- **Single-node first:** at this data volume, DuckDB is faster and far lighter than Spark. A Spark + Iceberg version is planned as v2 for comparison.
 
 ---
 
@@ -52,15 +62,15 @@ All three layers live in a single **DuckLake** catalog (Parquet data files + SQL
 
 | Purpose | Tool | Version |
 |---|---|---|
-| Language | Python | 3.12 / 3.13 |
+| Language | Python | 3.13 (same version locally and in the Airflow image) |
 | Event streaming | Apache Kafka (KRaft mode, no ZooKeeper) | 4.4.0 |
 | Kafka client | confluent-kafka | 2.16.2 |
 | Lakehouse format | DuckLake via pyducklake | 1.0.19 |
 | Query engine | DuckDB | 1.5.6 |
 | Columnar data | PyArrow | 26.0.1 |
-| Transformation & tests | dbt-duckdb | 1.11.1 |
-| Orchestration | Apache Airflow | 3.4.0 |
-| Containers | Docker Compose | — |
+| Transformation & tests | dbt-core + dbt-duckdb | 1.12.8 / 1.11.1 |
+| Orchestration | Apache Airflow (standalone, in Docker) | 3.4.0 |
+| Containers | Docker Compose | v2 |
 
 > ⚠️ `duckdb` is pinned to **1.5.6** because `pyducklake` requires that exact version. Do not upgrade to DuckDB 2.x.
 
@@ -70,23 +80,27 @@ All three layers live in a single **DuckLake** catalog (Parquet data files + SQL
 
 ```
 app-log-lakehouse/
-├── docker-compose.yml            # Kafka (KRaft) + Kafka UI
+├── docker-compose.yml              # Kafka (KRaft) + Kafka UI + Airflow
 ├── requirements.txt
 ├── generator/
-│   └── produce_events.py         # simulates app events (with dirty data) → Kafka
+│   └── produce_events.py           # simulates app events (with dirty data) → Kafka
 ├── ingestion/
-│   └── consume_to_bronze.py      # Kafka → bronze.raw_events (DuckLake)
+│   └── consume_to_bronze.py        # Kafka → bronze.raw_events (DuckLake)
 ├── dbt/
-│   ├── models/staging/           # bronze → silver
-│   ├── models/marts/             # silver → gold star schema
-│   └── tests/
+│   ├── dbt_project.yml
+│   ├── profiles.yml                # attaches the DuckLake catalog as `lake`
+│   ├── macros/generate_schema_name.sql
+│   └── models/
+│       ├── sources.yml             # bronze.raw_events
+│       ├── silver/                 # events_clean (incremental) + tests
+│       └── gold/                   # dim_date, dim_user, dim_item, fact_events, fct_sessions + tests
 ├── airflow/
+│   ├── Dockerfile                  # apache/airflow:3.4.0 + project venv
 │   └── dags/app_log_pipeline.py
 ├── analysis/
-│   └── analyst_questions.sql     # the 5 business questions
-├── notebooks/                    # exploration + time travel demo
-├── docs/
-│   └── architecture.png
+│   └── analyst_questions.sql       # the 5 business questions
+├── notebooks/                      # exploration + time travel demo
+├── docs/                           # architecture, lineage, Airflow, time travel screenshots
 └── README.md
 ```
 
@@ -112,31 +126,39 @@ app-log-lakehouse/
 
 The generator injects realistic problems so the pipeline has real cleaning work to do:
 
-| Issue | Rate | Handled in |
+| Issue | Count (7-day backfill) | Handled in silver by |
 |---|---|---|
-| Duplicate events (same `event_id`) | ~2% | Silver: dedupe by `event_id` |
-| Null `user_id` | ~1% | Silver: flagged / excluded from user metrics |
-| Late-arriving events | ~1% | Silver: placed by `event_ts`, not arrival time |
-| Mixed timestamp formats (ISO, `YYYY/MM/DD`, epoch) | random | Silver: parsed into one `TIMESTAMP` type |
-| Inconsistent casing in `event_type` | random | Silver: lowercased |
+| Duplicate events (same `event_id`) | 736 (1.95%) | `qualify row_number() over (partition by event_id …) = 1` |
+| Null `user_id` | 342 | kept and flagged (`is_user_missing`), mapped to the unknown user in gold |
+| Late-arriving events | 412 | placed by `event_ts`, caught by the 2-day lookback window |
+| Mixed timestamp formats (ISO, `YYYY/MM/DD`, epoch) | 7,383 | format detected first, then parsed to UTC |
+| Inconsistent casing in `event_type` | 1,862 | `lower(trim(…))` |
 
 ### Gold star schema
 
-- **`fact_events`**: grain is one row per event. Keys: `event_id`, `user_key`, `item_key`, `date_key`. Measures: `revenue`, `is_purchase`
-- **`dim_user`**: `user_id`, `first_seen_date`, `country`, `first_device` (SCD type 1)
-- **`dim_item`**: `item_id`, `category`, `list_price`
-- **`dim_date`**: `date_key`, `date`, `day_of_week`, `week`, `month`, `is_weekend`
-- **`fct_sessions`** (optional): `session_id`, `user_key`, `start_ts`, `end_ts`, `n_events`, `converted`
+| Table | Grain | Columns |
+|---|---|---|
+| **`fact_events`** | 1 row per event | `event_id`, `user_key`, `item_key`, `date_key`, `session_id`, `event_type`, `device`, `event_ts`, `is_purchase`, `revenue` |
+| **`dim_user`** | 1 row per user + 1 unknown | `user_key` (md5), `user_id`, `first_seen_date`, `country`, `first_device` (SCD type 1) |
+| **`dim_item`** | 1 row per item | `item_key` (md5), `item_id`, `first_seen_date`, `list_price` |
+| **`dim_date`** | 1 row per day | `date_key` (`YYYYMMDD`), `date`, `day_name`, `day_of_week`, `week`, `week_start`, `month`, `is_weekend` |
+| **`fct_sessions`** | 1 row per session | `session_id`, `user_key`, `device`, `start_ts`, `end_ts`, `session_length`, `n_events`, `converted`, `revenue` |
+
+Tests: `unique` + `not_null` on every key, `accepted_values` on `event_type` and `device`, and `relationships` from every fact key to its dimension (referential integrity).
+
+![dbt lineage](docs/lineage.png)
 
 ---
 
 ## ❓ Business questions answered
 
-1. **DAU / WAU:** daily and weekly active users over time
-2. **Conversion funnel:** view_item → add_to_cart → purchase, split by device
-3. **Top items:** top 10 items by revenue per week
-4. **Engagement:** average session length and events per session
-5. **D7 retention:** % of new users who return within 7 days
+| # | Question | Finding (synthetic data, seed 42) |
+|---|---|---|
+| 1 | **DAU / WAU** over time | DAU grows from 70 to 404 as new users sign up during the week |
+| 2 | **Conversion funnel** (view → cart → purchase) by device | view→cart ≈ 61–63%, view→purchase ≈ 26–28%. Web converts slightly worse than mobile |
+| 3 | **Top 10 items** by revenue per week | ranked with `rank() over (partition by week …)` |
+| 4 | **Engagement:** session length and events per session | 5 min 34 s and 6.35 events per session on average, 27.4% of sessions convert |
+| 5 | **Retention** of new users (D1 / D3 / D7) | D1 ≈ 80%, measured only on users with a full observation window (right-censoring) |
 
 Queries live in [`analysis/analyst_questions.sql`](analysis/analyst_questions.sql).
 
@@ -145,8 +167,8 @@ Queries live in [`analysis/analyst_questions.sql`](analysis/analyst_questions.sq
 ## 🚀 Getting started
 
 ### Prerequisites
-- Docker + Docker Compose
-- Python 3.12 or 3.13
+- Docker Desktop (give it ≥ 4 GB RAM) with Docker Compose v2
+- Python 3.13
 - Internet access on first run (DuckDB downloads the `ducklake` extension once)
 
 ### 1. Install Python dependencies
@@ -156,12 +178,13 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Start Kafka
+### 2. Start Kafka, Kafka UI and Airflow
 ```bash
-docker compose up -d
+docker compose up -d --build
 docker compose ps                  # wait until kafka is "healthy"
 ```
-Kafka UI is available at http://localhost:8080.
+- Kafka UI: http://localhost:8080
+- Airflow: http://localhost:8081 (no login, local dev only)
 
 ### 3. Create the topic
 ```bash
@@ -172,69 +195,106 @@ docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
 
 ### 4. Generate 7 days of historical events
 ```bash
-python generator/produce_events.py --mode backfill --days 7
+python generator/produce_events.py --mode backfill --days 7 --seed 42
 ```
 
-### 5. Load events into bronze
+### 5. Run the pipeline with Airflow
+1. Open http://localhost:8081 → `app_log_pipeline` → toggle it **on**
+2. Click **Trigger**: `ingest_kafka_to_bronze → dbt_build_silver → dbt_build_gold` all turn green
+
+Backfill a date range (one day at a time):
+```bash
+docker exec -it airflow airflow backfill create --dag-id app_log_pipeline \
+  --from-date 2026-11-28 --to-date 2026-12-05 --max-active-runs 1 --reprocess-behavior completed
+```
+
+### 6. Check the results
+```bash
+docker exec -it -w /opt/project -e DBT_PROJECT_DIR=dbt -e DBT_PROFILES_DIR=dbt airflow \
+  /opt/project-venv/bin/dbt show --inline \
+  'select (select count(*) from lake.bronze.raw_events) as bronze, (select count(*) from lake.silver.events_clean) as silver, (select count(*) from lake.gold.fact_events) as fact'
+```
+Expected: `37760 | 37024 | 37024`.
+
+<details>
+<summary>Run the steps by hand instead (without Airflow)</summary>
+
+Stop Airflow first (`docker compose stop airflow`): the DuckLake catalog allows one writer at a time.
+
 ```bash
 python ingestion/consume_to_bronze.py --exit-when-idle 15
-```
 
-### 6. (Optional) Stream live events
+export DBT_PROJECT_DIR=dbt DBT_PROFILES_DIR=dbt      # PowerShell: $env:DBT_PROJECT_DIR="dbt"; $env:DBT_PROFILES_DIR="dbt"
+dbt build                                            # silver + gold + 22 tests
+dbt build --select silver --vars '{run_date: "2026-12-03"}'   # rebuild one date window
+dbt docs generate && dbt docs serve                  # lineage graph
+```
+</details>
+
+<details>
+<summary>Optional: stream live events</summary>
+
 ```bash
 python generator/produce_events.py --mode live --rate 20
-python ingestion/consume_to_bronze.py
 ```
+Then trigger the DAG (or run the loader by hand) to pick them up.
+</details>
 
-### 7. Build silver and gold *(Sprint 3)*
+<details>
+<summary>Reset everything</summary>
+
 ```bash
-cd dbt && dbt build
+docker compose down -v      # Kafka messages + consumer offsets + Airflow history
+rm -rf lakehouse/           # PowerShell: Remove-Item -Recurse -Force lakehouse
 ```
-
-### 8. Run the whole pipeline with Airflow *(Sprint 4)*
-_Coming soon._
+Then start again from step 2.
+</details>
 
 ---
 
 ## 🕰️ Time travel demo
 
-Every batch written to DuckLake is a commit that creates a new **snapshot**, so you can query any table as it was in the past:
+Every write to DuckLake is a commit that creates a new **snapshot**, so any table can be queried as it was in the past:
 
-- `table.snapshots()` lists every snapshot with its commit message
-- `table.scan().with_snapshot(<id>)` reads the table at an older snapshot
-- `... FROM bronze.raw_events AT (VERSION => <id>)` is the same thing in SQL
-- `table.table_insertions(start_snapshot=..., end_snapshot=...)` shows exactly which rows a load added
+```sql
+SELECT snapshot_id, snapshot_time, changes FROM ducklake_snapshots('lake');
+SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver before the last rebuild
+```
 
-_Screenshots: coming soon (`docs/`)._
+![Time travel](docs/time_travel.png)
 
 ---
 
 ## 📊 Results
 
-_To be filled in with real numbers after Sprint 3._
-
 | Metric | Value |
 |---|---|
-| Events generated (7 days) | _TBD_ |
-| Duplicate / invalid records removed in silver | _TBD_ |
-| dbt models / data tests | _TBD_ |
-| End-to-end pipeline runtime | _TBD_ |
+| Events generated (7-day backfill) | 37,760 |
+| Duplicates removed in silver | 736 (1.95%) |
+| Timestamp formats normalized | 3 formats, 7,383 non-ISO events, 0 mismatches vs Kafka timestamps |
+| Casing fixed | 1,862 events |
+| Rows in silver / `fact_events` | 37,024 / 37,024 (no rows lost in joins) |
+| dbt models / data tests | 6 / 22 |
+| End-to-end Airflow run | ≈ 30 s (ingest ≈ 16 s incl. 15 s idle check, silver ≈ 7 s, gold ≈ 8 s) |
+| Crash test (consumer hard-killed mid-batch) | 472 uncommitted events re-read on restart, 0 lost |
+| Rerun / backfill of a date | identical row counts, 0 duplicates |
 
 ---
 
 ## 🗺️ Roadmap
 
 **v1: single-node lakehouse**
-- [ ] **Sprint 1:** repo setup, Kafka (KRaft) with Docker Compose, event generator
-- [ ] **Sprint 2:** Kafka → bronze ingestion in DuckLake, time travel demo
-- [ ] **Sprint 3:** silver cleaning + gold star schema with dbt, data tests, answer the 5 questions
-- [ ] **Sprint 4:** Airflow DAG orchestrating ingest → dbt build, idempotent reruns
-- [ ] **Sprint 5:** architecture diagram, results, polish
+- [x] **Sprint 1:** repo setup, Kafka (KRaft) with Docker Compose, event generator
+- [x] **Sprint 2:** Kafka → bronze ingestion in DuckLake, time travel, crash test
+- [x] **Sprint 3:** silver cleaning + gold star schema with dbt, data tests, 5 questions answered
+- [x] **Sprint 4:** Airflow DAG, incremental silver per date, idempotent reruns and backfills
+- [x] **Sprint 5:** architecture diagram, results, documentation
 
 **v2: scale-out version (planned)**
+- [ ] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
 - [ ] Spark Structured Streaming: Kafka → bronze in near real time
 - [ ] Rebuild on Apache Iceberg (+ MinIO + Trino) and compare with DuckLake
-- [ ] Benchmark v1 vs v2 (runtime, memory, setup effort)
+- [ ] Postgres DuckLake catalog for multiple concurrent writers
 - [ ] Dashboard (Streamlit / Evidence / Superset)
 - [ ] GitHub Actions CI running `dbt build` on every push
 
@@ -242,11 +302,14 @@ _To be filled in with real numbers after Sprint 3._
 
 ## 💡 What I learned
 
-_To be written at the end: what broke, what I'd do differently, and what would change at 100× the data volume._
+- **Silent bugs are worse than crashes.** Casting `2026/11/28 05:00:00` to a timestamp worked, but DuckDB read it in my laptop's time zone and shifted ~3,700 events by 7 hours. I only caught it by comparing parsed timestamps with Kafka's own timestamps. Now I detect the format first.
+- **A dedupe key is only as good as its uniqueness.** My generator reused its random seed in live mode, so two live runs produced the same `event_id`s for different events, and dedupe would have deleted real data. Fixed by giving live mode fresh randomness.
+- **Order of operations decides delivery guarantees.** Writing to bronze before committing Kafka offsets means a crash re-reads data instead of losing it. I proved it by killing the consumer mid-batch.
+- **Same code, different interpreter.** The DAG failed on its first run because the Airflow image runs Python 3.13 and my laptop ran a newer version that evaluates type hints lazily. Pinning one Python version everywhere prevents this.
+- **At 100× the data**, I would move the catalog to Postgres (many writers), the files to object storage (S3 / MinIO), add Kafka partitions and consumers, make gold incremental, and benchmark Spark for silver (v2).
 
 ---
 
 ## 👤 Author
 
-**[Your name]** · [Your program, university]
-<!-- Add GitHub / LinkedIn / email here -->
+**[Your name]** · [Your program, university] · [LinkedIn](https://www.linkedin.com/in/your-profile)
