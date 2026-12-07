@@ -42,13 +42,22 @@ GROUP_ID = os.getenv("KAFKA_GROUP_ID", "bronze-loader")
 
 LAKE_DIR = os.getenv("LAKE_DIR", "lakehouse")
 CATALOG_NAME = "lake"
-CATALOG_URI = os.path.join(LAKE_DIR, "catalog.ducklake")  # DuckDB file as the metadata catalog
-DATA_PATH = os.path.join(LAKE_DIR, "data") + "/"          # Parquet files go here
+CATALOG_URI = os.path.join(
+    LAKE_DIR, "catalog.ducklake"
+)  # DuckDB file as the metadata catalog
+DATA_PATH = os.path.join(LAKE_DIR, "data") + "/"  # Parquet files go here
 TABLE_ID = ("bronze", "raw_events")
 
 EVENT_FIELDS = [
-    "event_id", "user_id", "session_id", "event_type", "item_id",
-    "price", "device", "country", "event_ts",
+    "event_id",
+    "user_id",
+    "session_id",
+    "event_type",
+    "item_id",
+    "price",
+    "device",
+    "country",
+    "event_ts",
 ]
 
 # All columns optional: bronze must accept NULLs and messy values.
@@ -72,10 +81,18 @@ ARROW_SCHEMA = BRONZE_SCHEMA.as_arrow()
 # ---------------------------------------------------------------------------
 def parse_args():
     parser = argparse.ArgumentParser(description="Kafka -> DuckLake bronze loader")
-    parser.add_argument("--batch-size", type=int, default=5000, help="flush after N rows")
-    parser.add_argument("--flush-seconds", type=float, default=30, help="flush after N seconds")
-    parser.add_argument("--exit-when-idle", type=float, default=0,
-                        help="stop after N seconds with no new messages (0 = run forever)")
+    parser.add_argument(
+        "--batch-size", type=int, default=5000, help="flush after N rows"
+    )
+    parser.add_argument(
+        "--flush-seconds", type=float, default=30, help="flush after N seconds"
+    )
+    parser.add_argument(
+        "--exit-when-idle",
+        type=float,
+        default=0,
+        help="stop after N seconds with no new messages (0 = run forever)",
+    )
     return parser.parse_args()
 
 
@@ -120,12 +137,14 @@ def write_batch(catalog: Catalog, rows: list[dict]):
 # Kafka
 # ---------------------------------------------------------------------------
 def create_consumer():
-    return Consumer({
-        "bootstrap.servers": BOOTSTRAP,
-        "group.id": GROUP_ID,
-        "auto.offset.reset": "earliest",  # new group -> start from the beginning
-        "enable.auto.commit": False,      # we commit manually after writing
-    })
+    return Consumer(
+        {
+            "bootstrap.servers": BOOTSTRAP,
+            "group.id": GROUP_ID,
+            "auto.offset.reset": "earliest",  # new group -> start from the beginning
+            "enable.auto.commit": False,  # we commit manually after writing
+        }
+    )
 
 
 def check_topic(consumer: Consumer) -> bool:
@@ -149,7 +168,11 @@ def to_text(value):
 
 def to_row(msg: Message):
     """Kafka message -> one bronze row. Never raises on bad payloads."""
-    raw = msg.value().decode("utf-8", errors="replace") if msg.value() is not None else None
+    raw = (
+        msg.value().decode("utf-8", errors="replace")
+        if msg.value() is not None
+        else None
+    )
 
     try:
         data = json.loads(raw)
@@ -160,7 +183,11 @@ def to_row(msg: Message):
         data, parse_error = {}, True
 
     _, ts_ms = msg.timestamp()
-    kafka_ts = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc) if ts_ms and ts_ms > 0 else None
+    kafka_ts = (
+        datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc)
+        if ts_ms and ts_ms > 0
+        else None
+    )
     now = datetime.now(timezone.utc)
 
     row = {field: to_text(data.get(field)) for field in EVENT_FIELDS}
@@ -176,6 +203,15 @@ def to_row(msg: Message):
     return row
 
 
+def bronze_positions(catalog: Catalog) -> dict[int, int]:
+    """Next offset to read per partition = (highest offset already in bronze) + 1."""
+    rows = catalog.connection.sql(
+        f"SELECT kafka_partition, max(kafka_offset) + 1 "
+        f"FROM {CATALOG_NAME}.bronze.raw_events GROUP BY 1"
+    ).fetchall()
+    return dict(rows)
+
+
 # ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
@@ -188,8 +224,6 @@ def main():
     if not check_topic(consumer):
         consumer.close()
         return 1
-    consumer.subscribe([TOPIC])
-    print(f"consuming '{TOPIC}' as group '{GROUP_ID}' -> {CATALOG_NAME}.{'.'.join(TABLE_ID)}")
 
     buffer = []
     total = 0
@@ -199,12 +233,28 @@ def main():
     def flush():
         nonlocal total, last_flush
         if buffer:
-            message = write_batch(catalog, buffer)       # 1) write to DuckLake
-            consumer.commit(asynchronous=False)         # 2) then commit offsets
+            message = write_batch(catalog, buffer)  # 1) write to DuckLake
+            consumer.commit(asynchronous=False)  # 2) then commit offsets
             total += len(buffer)
             print(f"{message} (total {total:,})")
             buffer.clear()
         last_flush = time.monotonic()
+
+    def on_assign(consumer, partitions):
+        positions = bronze_positions(catalog)  # read fresh on every assignment
+        for p in partitions:
+            if p.partition in positions:
+                p.offset = positions[p.partition]  # skip what bronze already has
+            # partitions with no rows keep the committed offset / auto.offset.reset
+        consumer.assign(partitions)
+
+    def on_revoke(consumer, partitions):
+        flush()  # write buffered rows BEFORE losing the partitions, or they get read twice
+
+    consumer.subscribe([TOPIC], on_assign=on_assign, on_revoke=on_revoke)
+    print(
+        f"consuming '{TOPIC}' as group '{GROUP_ID}' -> {CATALOG_NAME}.{'.'.join(TABLE_ID)}"
+    )
 
     try:
         while True:

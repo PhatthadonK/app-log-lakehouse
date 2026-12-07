@@ -1,0 +1,14 @@
+name: dbt build
+on: [push, pull_request]
+jobs:
+  dbt:
+    runs-on: ubuntu-latest
+    env: { DBT_PROJECT_DIR: dbt, DBT_PROFILES_DIR: dbt }
+    steps:
+      - uses: actions/checkout@v4          # use the current major version
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python ci/make_sample_bronze.py   # must run BEFORE dbt: unit tests read the table's columns
+      - run: dbt build
+      - run: dbt source freshness
