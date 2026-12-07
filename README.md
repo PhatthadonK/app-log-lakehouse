@@ -163,7 +163,18 @@ Tests:
 - **Data tests (26):** `unique` + `not_null` on every key, `accepted_values` on `event_type`, `device` and `category`, `relationships` from every fact key to its dimension, and a singular test that every parsed `event_ts` matches Kafka's own timestamp (within 1 s).
 - **Unit tests (2):** fixed input rows → expected output for `events_clean`. One feeds the same instant in all 3 timestamp formats and expects one UTC value (it fails if the 7-hour bug comes back). The other checks dedupe and value cleanup.
 
-<!-- TODO: add docs/lineage.png (dbt docs serve → lineage graph) -->
+Lineage, generated from dbt's own dependency graph (`target/manifest.json`):
+
+```mermaid
+flowchart LR
+  raw[(bronze.raw_events<br/>source)] --> events_clean
+  items[items<br/>seed] --> dim_item
+  events_clean --> dim_date
+  events_clean --> dim_item
+  events_clean --> dim_user
+  events_clean --> fact_events
+  fact_events --> fct_sessions
+```
 
 ---
 
@@ -278,7 +289,23 @@ SELECT snapshot_id, snapshot_time, changes FROM ducklake_snapshots('lake');
 SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver before the last rebuild
 ```
 
-<!-- TODO: add docs/time_travel.png (snapshot list + then-vs-now counts) -->
+Real output from the lakehouse (bronze loaded in 8 batches, one snapshot each):
+
+```text
+snapshot_id  snapshot_time        changes
+0            2026-12-07 09:45:46  schemas_created: main
+1            2026-12-07 09:45:46  schemas_created: bronze
+2            2026-12-07 09:45:46  tables_created: bronze.raw_events
+3            2026-12-07 09:45:47  tables_inserted_into: 2        <- first load, +5,000 events
+...
+10           2026-12-07 09:46:03  tables_inserted_into: 2        <- last load, +2,760 events
+11           2026-12-07 09:46:23  schemas_created: silver        <- dbt starts
+
+bronze.raw_events AT (VERSION => 3)    5,000 rows
+bronze.raw_events AT (VERSION => 6)   20,000 rows
+bronze.raw_events AT (VERSION => 10)  37,760 rows
+bronze.raw_events (now)               37,760 rows
+```
 
 ---
 
