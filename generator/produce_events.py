@@ -4,9 +4,11 @@ Examples:
     python generator/produce_events.py --mode backfill --days 7
     python generator/produce_events.py --mode live --rate 20
     python generator/produce_events.py --mode backfill --days 1 --dry-run
+    python generator/produce_events.py --export-items dbt/seeds/items.csv   # item catalog for dbt seed
 """
 
 import argparse
+import csv
 import json
 import os
 import random
@@ -52,6 +54,8 @@ def parse_args():
     parser.add_argument("--rate", type=float, default=10.0, help="live: events per second")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--dry-run", action="store_true", help="print events instead of sending")
+    parser.add_argument("--export-items", metavar="PATH",
+                        help="write the item catalog (same seed -> same items) to a CSV and exit")
     return parser.parse_args()
 
 
@@ -84,6 +88,16 @@ def build_users(n: int, days: int, rng: random.Random):
         }
         for i in range(n)
     ]
+
+
+def export_items(items: dict, path: str):
+    """Item catalog as a dbt seed: the reference data the events point to."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["item_id", "category", "price"])
+        for item_id, item in items.items():
+            writer.writerow([item_id, item["category"], f"{item['price']:.2f}"])
+    print(f"wrote {len(items)} items to {path}")
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +309,9 @@ def main():
     on_delivery = make_delivery_callback(stats)
 
     items = build_items(args.items, rng)
+    if args.export_items:
+        export_items(items, args.export_items)
+        return
     users = build_users(args.users, args.days, rng)
     producer = create_producer(args.dry_run)
 

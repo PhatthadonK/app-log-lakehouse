@@ -43,9 +43,18 @@ models:
         data_tests: [unique, not_null]
 
   - name: dim_item
+    description: One row per catalog item (from the items seed)
     columns:
       - name: item_key
         data_tests: [unique, not_null]
+      - name: category
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [electronics, fashion, home, beauty, sports, books]
+      - name: list_price
+        data_tests: [not_null]
 
   - name: dim_date
     columns:

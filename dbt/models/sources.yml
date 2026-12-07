@@ -7,3 +7,9 @@ sources:
     tables:
       - name: raw_events
         description: Raw app events from Kafka, one row per message (duplicates included)
+        config:
+          # ingest_ts = when the loader wrote the row, so this answers "did anything arrive recently?"
+          loaded_at_field: ingest_ts
+          freshness:
+            warn_after: {count: 24, period: hour}
+            error_after: {count: 48, period: hour}

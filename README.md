@@ -23,12 +23,14 @@ flowchart LR
   A[Event generator<br/>Python] --> B[Kafka<br/>app_events, 3 partitions]
   B --> C[Loader<br/>consume_to_bronze.py]
   C --> D[(Bronze<br/>raw_events)]
+  D -.-> K{Freshness check<br/>warn 24 h / fail 48 h}
   D --> E[dbt silver<br/>incremental, per date]
   E --> F[(Silver<br/>events_clean)]
   F --> G[dbt gold<br/>star schema + tests]
   G --> H[(Gold<br/>fact_events, dims, fct_sessions)]
   H --> I[Analyst SQL<br/>5 questions]
   J[Airflow DAG<br/>@daily] -.-> C
+  J -.-> K
   J -.-> E
   J -.-> G
 ```
@@ -37,11 +39,11 @@ flowchart LR
 |---|---|---|
 | **Bronze** | Raw events exactly as received (all fields as strings + original JSON + Kafka partition/offset/timestamp). Append-only, never edited. | Python loader via `pyducklake` |
 | **Silver** | One row per `event_id`: deduplicated, timestamps parsed from 3 formats into UTC, values standardized, missing users flagged | dbt (incremental, `delete+insert` per `event_date`) |
-| **Gold** | Star schema: `fact_events`, `dim_user`, `dim_item`, `dim_date`, plus `fct_sessions` | dbt (tables + 22 data tests) |
+| **Gold** | Star schema: `fact_events`, `dim_user`, `dim_item`, `dim_date`, plus `fct_sessions` | dbt (tables + data tests) |
 
 All three layers live in a single **DuckLake** catalog (Parquet data files + a SQL metadata catalog), which gives ACID transactions, snapshots, and time travel.
 
-An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_build_silver → dbt_build_gold` once a day, with retries. dbt tests run inside each step, so a data-quality failure stops the run before gold.
+An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_source_freshness → dbt_build_silver → dbt_build_gold` once a day, with retries. dbt tests run inside each step, so a data-quality failure stops the run before gold.
 
 ![Airflow grid](docs/airflow_grid.png)
 
@@ -52,6 +54,8 @@ An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_build_silver → dbt_bui
 - **Idempotent, date-based reruns:** silver is an incremental dbt model that rebuilds `run_date − 2 days … run_date` with `delete+insert` on `event_date`. Rerunning or backfilling a date replaces it instead of appending. The 2-day lookback catches late-arriving events. Anything older is picked up by a `--full-refresh`.
 - **Format-aware timestamp parsing:** each of the 3 raw formats is detected before parsing (a plain cast silently reads `YYYY/MM/DD` in the machine's local time zone). Verified: 0 mismatches against Kafka's own timestamps.
 - **Unknown member:** events with no `user_id` point to `user_key = '-1'` in `dim_user`, so joins never drop facts.
+- **Fail loudly:** the loader checks that the topic exists and exits with code 1 on any Kafka error, so Airflow shows a red task instead of a green one that loaded nothing.
+- **Reference data as a seed:** the item catalog (category, list price) is a dbt seed exported by the generator, not guessed from events.
 - **One writer at a time:** the DuckLake catalog is a single DuckDB file, so the DAG uses `max_active_runs=1`.
 - **Isolated dependencies:** the Airflow image runs project code from a separate virtualenv, so dbt and pyducklake can't conflict with Airflow's own packages.
 - **Single-node first:** at this data volume, DuckDB is faster and far lighter than Spark. A Spark + Iceberg version is planned as v2 for comparison.
@@ -81,18 +85,21 @@ An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_build_silver → dbt_bui
 ```
 app-log-lakehouse/
 ├── docker-compose.yml              # Kafka (KRaft) + Kafka UI + Airflow
+├── .dockerignore                   # keeps lakehouse/ and .git/ out of the image build
 ├── requirements.txt
 ├── generator/
-│   └── produce_events.py           # simulates app events (with dirty data) → Kafka
+│   └── produce_events.py           # simulates app events (with dirty data) → Kafka; exports the item catalog
 ├── ingestion/
 │   └── consume_to_bronze.py        # Kafka → bronze.raw_events (DuckLake)
 ├── dbt/
 │   ├── dbt_project.yml
 │   ├── profiles.yml                # attaches the DuckLake catalog as `lake`
 │   ├── macros/generate_schema_name.sql
+│   ├── seeds/items.csv             # item catalog: item_id, category, price
+│   ├── tests/                      # singular test: parsed event_ts vs Kafka timestamp
 │   └── models/
-│       ├── sources.yml             # bronze.raw_events
-│       ├── silver/                 # events_clean (incremental) + tests
+│       ├── sources.yml             # bronze.raw_events + freshness thresholds
+│       ├── silver/                 # events_clean (incremental) + data tests + unit tests
 │       └── gold/                   # dim_date, dim_user, dim_item, fact_events, fct_sessions + tests
 ├── airflow/
 │   ├── Dockerfile                  # apache/airflow:3.4.0 + project venv
@@ -100,7 +107,7 @@ app-log-lakehouse/
 ├── analysis/
 │   └── analyst_questions.sql       # the 5 business questions
 ├── notebooks/                      # exploration + time travel demo
-├── docs/                           # architecture, lineage, Airflow, time travel screenshots
+├── docs/                           # architecture + Airflow screenshots, v1 review gaps
 └── README.md
 ```
 
@@ -139,14 +146,16 @@ The generator injects realistic problems so the pipeline has real cleaning work 
 | Table | Grain | Columns |
 |---|---|---|
 | **`fact_events`** | 1 row per event | `event_id`, `user_key`, `item_key`, `date_key`, `session_id`, `event_type`, `device`, `event_ts`, `is_purchase`, `revenue` |
-| **`dim_user`** | 1 row per user + 1 unknown | `user_key` (md5), `user_id`, `first_seen_date`, `country`, `first_device` (SCD type 1) |
-| **`dim_item`** | 1 row per item | `item_key` (md5), `item_id`, `first_seen_date`, `list_price` |
+| **`dim_user`** | 1 row per user + 1 unknown | `user_key` (md5), `user_id`, `first_seen_date`, `country`, `first_device` (SCD type 0: first-seen values, never updated) |
+| **`dim_item`** | 1 row per catalog item | `item_key` (md5), `item_id`, `category`, `list_price` (from the `items` seed), `first_seen_date` |
 | **`dim_date`** | 1 row per day | `date_key` (`YYYYMMDD`), `date`, `day_name`, `day_of_week`, `week`, `week_start`, `month`, `is_weekend` |
-| **`fct_sessions`** | 1 row per session | `session_id`, `user_key`, `device`, `start_ts`, `end_ts`, `session_length`, `n_events`, `converted`, `revenue` |
+| **`fct_sessions`** | 1 row per session | `session_id`, `user_key` (the real user if any event has one), `device`, `start_ts`, `end_ts`, `session_length`, `n_events`, `converted`, `revenue` |
 
-Tests: `unique` + `not_null` on every key, `accepted_values` on `event_type` and `device`, and `relationships` from every fact key to its dimension (referential integrity).
+Tests:
+- **Data tests (26):** `unique` + `not_null` on every key, `accepted_values` on `event_type`, `device` and `category`, `relationships` from every fact key to its dimension, and a singular test that every parsed `event_ts` matches Kafka's own timestamp (within 1 s).
+- **Unit tests (2):** fixed input rows → expected output for `events_clean`. One feeds the same instant in all 3 timestamp formats and expects one UTC value (it fails if the 7-hour bug comes back). The other checks dedupe and value cleanup.
 
-![dbt lineage](docs/lineage.png)
+<!-- TODO: add docs/lineage.png (dbt docs serve → lineage graph) -->
 
 ---
 
@@ -200,7 +209,7 @@ python generator/produce_events.py --mode backfill --days 7 --seed 42
 
 ### 5. Run the pipeline with Airflow
 1. Open http://localhost:8081 → `app_log_pipeline` → toggle it **on**
-2. Click **Trigger**: `ingest_kafka_to_bronze → dbt_build_silver → dbt_build_gold` all turn green
+2. Click **Trigger**: `ingest_kafka_to_bronze → dbt_source_freshness → dbt_build_silver → dbt_build_gold` all turn green
 
 Backfill a date range (one day at a time):
 ```bash
@@ -225,7 +234,7 @@ Stop Airflow first (`docker compose stop airflow`): the DuckLake catalog allows 
 python ingestion/consume_to_bronze.py --exit-when-idle 15
 
 export DBT_PROJECT_DIR=dbt DBT_PROFILES_DIR=dbt      # PowerShell: $env:DBT_PROJECT_DIR="dbt"; $env:DBT_PROFILES_DIR="dbt"
-dbt build                                            # silver + gold + 22 tests
+dbt build                                            # seed + silver + gold + all tests
 dbt build --select silver --vars '{run_date: "2026-12-03"}'   # rebuild one date window
 dbt docs generate && dbt docs serve                  # lineage graph
 ```
@@ -261,7 +270,32 @@ SELECT snapshot_id, snapshot_time, changes FROM ducklake_snapshots('lake');
 SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver before the last rebuild
 ```
 
-![Time travel](docs/time_travel.png)
+<!-- TODO: add docs/time_travel.png (snapshot list + then-vs-now counts) -->
+
+---
+
+## 🔍 How I'd know it broke
+
+| Failure | What catches it | Result |
+|---|---|---|
+| Kafka down, or topic missing | Loader checks the topic at startup and counts Kafka errors | Ingest task exits 1 → red in Airflow |
+| Nothing new arriving (stale data) | `dbt source freshness` on `ingest_ts` | Warn after 24 h, task fails after 48 h |
+| Bad or duplicate data | dbt data tests in silver and gold | Silver fails → gold never runs |
+| A timestamp format misread again | Unit test + `event_ts` vs Kafka timestamp test | Fails at build, before anything is published |
+
+---
+
+## 🧹 Lakehouse maintenance
+
+Every loader flush writes one Parquet file and every dbt rebuild adds snapshots, so files and history pile up. DuckLake has built-in maintenance:
+
+```sql
+CALL ducklake_merge_adjacent_files('lake');                                 -- compact small files
+CALL ducklake_expire_snapshots('lake', older_than => now() - INTERVAL 7 days); -- drop old history
+CALL ducklake_cleanup_old_files('lake', cleanup_all => true);               -- delete files no snapshot needs
+```
+
+Merging took `bronze.raw_events` from **8 files to 1** (5.2 MB, same 37,760 rows), and time travel to older snapshots still worked. The trade-off is that expiring snapshots limits how far back time travel can go, so the 7-day retention is a policy choice. These would run as a weekly DAG with the same one-writer rule.
 
 ---
 
@@ -274,10 +308,12 @@ SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver be
 | Timestamp formats normalized | 3 formats, 7,383 non-ISO events, 0 mismatches vs Kafka timestamps |
 | Casing fixed | 1,862 events |
 | Rows in silver / `fact_events` | 37,024 / 37,024 (no rows lost in joins) |
-| dbt models / data tests | 6 / 22 |
+| dbt models / seeds / tests | 6 / 1 / 26 data tests + 2 unit tests |
 | End-to-end Airflow run | ≈ 30 s (ingest ≈ 16 s incl. 15 s idle check, silver ≈ 7 s, gold ≈ 8 s) |
 | Crash test (consumer hard-killed mid-batch) | 472 uncommitted events re-read on restart, 0 lost |
 | Rerun / backfill of a date | identical row counts, 0 duplicates |
+| Loader with missing topic / unreachable broker | exit code 1 (task fails) instead of "0 events, success" |
+| Sessions wrongly assigned to the unknown user | 334 sessions mixed known and unknown events; the fix leaves 1 truly anonymous session |
 
 ---
 
@@ -286,9 +322,10 @@ SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver be
 **v1: single-node lakehouse**
 - [x] **Sprint 1:** repo setup, Kafka (KRaft) with Docker Compose, event generator
 - [x] **Sprint 2:** Kafka → bronze ingestion in DuckLake, time travel, crash test
-- [x] **Sprint 3:** silver cleaning + gold star schema with dbt, data tests, 5 questions answered
-- [x] **Sprint 4:** Airflow DAG, incremental silver per date, idempotent reruns and backfills
-- [x] **Sprint 5:** architecture diagram, results, documentation
+- [x] **Sprints 3–4:** silver cleaning + gold star schema with dbt, data tests, 5 questions answered
+- [x] **Sprint 5:** Airflow DAG, incremental silver per date, idempotent reruns and backfills
+- [x] **Sprint 6:** architecture diagram, results, documentation
+- [x] **v1 hardening:** fail-loud loader, freshness check, unit tests, item seed, file compaction (see [docs/v1_gaps.md](docs/v1_gaps.md))
 
 **v2: scale-out version (planned)**
 - [ ] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
@@ -304,6 +341,8 @@ SELECT count(*) FROM lake.silver.events_clean AT (VERSION => 12);   -- silver be
 
 - **Silent bugs are worse than crashes.** Casting `2026/11/28 05:00:00` to a timestamp worked, but DuckDB read it in my laptop's time zone and shifted ~3,700 events by 7 hours. I only caught it by comparing parsed timestamps with Kafka's own timestamps. Now I detect the format first.
 - **A dedupe key is only as good as its uniqueness.** My generator reused its random seed in live mode, so two live runs produced the same `event_id`s for different events, and dedupe would have deleted real data. Fixed by giving live mode fresh randomness.
+- **A green task is not proof that data arrived.** With the topic missing, my loader printed `done: 0 events` and exited 0, so Airflow showed success. Now it exits 1, and a freshness check catches the quieter case where nothing new arrives.
+- **Test the trigger path you'll actually use.** In Airflow 3, a run triggered from the CLI or API has no logical date, so `{{ ds }}` broke the silver task, even though UI triggers had always worked. Templates now fall back to the run's `run_after` date.
 - **Order of operations decides delivery guarantees.** Writing to bronze before committing Kafka offsets means a crash re-reads data instead of losing it. I proved it by killing the consumer mid-batch.
 - **Same code, different interpreter.** The DAG failed on its first run because the Airflow image runs Python 3.13 and my laptop ran a newer version that evaluates type hints lazily. Pinning one Python version everywhere prevents this.
 - **At 100× the data**, I would move the catalog to Postgres (many writers), the files to object storage (S3 / MinIO), add Kafka partitions and consumers, make gold incremental, and benchmark Spark for silver (v2).
