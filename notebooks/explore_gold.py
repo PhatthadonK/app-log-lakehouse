@@ -1,6 +1,7 @@
 # %% Setup (dbt must NOT be running)
+import os
 from pyducklake import Catalog
-catalog = Catalog("lake", "lakehouse/catalog.ducklake", data_path="lakehouse/data/")
+catalog = Catalog("lake", os.getenv("LAKE_CATALOG", "lakehouse/catalog.ducklake"), data_path="lakehouse/data/")
 con = catalog.connection
 def sql(q):
     return con.sql(q).df()

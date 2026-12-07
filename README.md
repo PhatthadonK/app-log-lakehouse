@@ -206,19 +206,21 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Start Kafka, Kafka UI and Airflow
+### 2. Create `.env`, then start Kafka, Postgres, Kafka UI and Airflow
 ```bash
+cp .env.example .env     # then set LAKE_PG_PASSWORD (git-ignored; compose will not start Postgres without it)
 docker compose up -d --build
 docker compose ps                  # wait until kafka is "healthy"
 ```
 - Kafka UI: http://localhost:8080
 - Airflow: http://localhost:8081 (no login, local dev only)
+- The lake catalog lives in Postgres (`LAKE_CATALOG`, set for Airflow in `docker-compose.yml`). To run dbt, the loader, the dashboard or notebooks from your own machine against the same lake, set it with `host=localhost`:
+  `LAKE_CATALOG="postgres:dbname=ducklake host=localhost user=lake password=<LAKE_PG_PASSWORD>"`. Unset, they use the local file catalog `lakehouse/catalog.ducklake`.
+- v2 stack (S3 = RustFS, Iceberg REST catalog, Trino, Spark): add `S3_ACCESS_KEY` / `S3_SECRET_KEY` to `.env`, then `docker compose --profile v2 up -d`. The S3 console is on http://localhost:9101 and Trino on http://localhost:8090.
 
 ### 3. Create the topic
 ```bash
-docker exec -it kafka /opt/kafka/bin/kafka-topics.sh \
-  --bootstrap-server localhost:9092 \
-  --create --topic app_events --partitions 3 --replication-factor 1
+docker exec -it kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic app_events --partitions 3 --replication-factor 1
 ```
 
 ### 4. Generate 7 days of historical events
@@ -428,11 +430,11 @@ Per-run numbers are in `v2/results.json`.
 
 **v2: scale-out version**
 - [x] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
-- [ ] Spark Structured Streaming: Kafka → bronze in near real time
-- [ ] Rebuild on Apache Iceberg (+ MinIO + Trino) and compare with DuckLake *(partly done: Iceberg time travel demo with a local catalog)*
-- [ ] Postgres DuckLake catalog for multiple concurrent writers
-- [ ] Dashboard (Streamlit / Evidence / Superset)
-- [ ] GitHub Actions CI running `dbt build` on every push
+- [x] Spark Structured Streaming: Kafka → Iceberg bronze (`v2/stream_bronze.py`, `availableNow` trigger + checkpoint). 37,760 rows with 37,760 distinct (partition, offset) read through Trino; a second run added 0 rows; 0 rows differ from the loader's bronze on 8 columns (EXCEPT ALL both ways); 400 new events later were picked up as exactly +400. Runs as a manual job: Airflow can't call `spark-submit` in another container without the Docker socket
+- [ ] Rebuild on Apache Iceberg (+ S3 + Trino) and compare with DuckLake *(partly done: gold built in Spark SQL on an Iceberg REST catalog + RustFS; `fact_events` read through Trino matches DuckLake exactly, 37,024 rows, 0 differing rows both ways; the other 4 gold tables and the comparison table are not done)*
+- [x] Postgres DuckLake catalog (`LAKE_CATALOG`): DAG green on it, bronze / silver / gold = 37,760 / 37,024 / 37,024 and a rerun added 0 duplicates; `ducklake_*` metadata tables live in Postgres. dbt gold and the loader ran against the catalog at the same time without a lock error (the file catalog allows one process); keep `max_active_runs=1` since two overlapping silver delete+insert runs are still unsafe
+- [x] Dashboard (Streamlit): `dashboard/app.py`
+- [x] GitHub Actions CI running `dbt build` on every push (green on `main`)
 
 ---
 

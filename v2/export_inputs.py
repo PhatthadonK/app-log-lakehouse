@@ -27,7 +27,10 @@ def main():
     os.makedirs(OUT_DIR, exist_ok=True)
     con = duckdb.connect()
     con.sql("SET TimeZone = 'UTC'")
-    con.sql(f"ATTACH 'ducklake:{LAKE_DIR}/catalog.ducklake' AS lake (READ_ONLY)")
+    catalog = os.getenv("LAKE_CATALOG", f"{LAKE_DIR}/catalog.ducklake")
+    if catalog.startswith("postgres:"):
+        con.sql("INSTALL ducklake; INSTALL postgres; LOAD ducklake; LOAD postgres")
+    con.sql(f"ATTACH 'ducklake:{catalog}' AS lake (READ_ONLY)")
 
     # One row per Kafka message. Bronze is at-least-once: if a consumer group is ever reset,
     # the same (partition, offset) is appended again. Keeping the earliest copy makes 1x exactly

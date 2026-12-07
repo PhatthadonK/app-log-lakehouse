@@ -3,7 +3,8 @@
 # Run cell by cell in VS Code / Jupyter (the "# %%" markers are cells),
 # or run the whole file: python notebooks/explore_bronze.py
 #
-# Stop consume_to_bronze.py first: a DuckDB-file catalog allows only one process at a time.
+# With the default file catalog, stop consume_to_bronze.py first (one process at a time).
+# With LAKE_CATALOG pointing at Postgres this is not needed.
 
 # %%
 import os
@@ -13,7 +14,7 @@ from pyducklake import Catalog
 ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
 os.chdir(ROOT)   # same working folder as the loader, dbt and Airflow
 
-catalog = Catalog("lake", "lakehouse/catalog.ducklake", data_path="lakehouse/data/")
+catalog = Catalog("lake", os.getenv("LAKE_CATALOG", "lakehouse/catalog.ducklake"), data_path="lakehouse/data/")
 table = catalog.load_table(("bronze", "raw_events"))
 con = catalog.connection
 BRONZE = "lake.bronze.raw_events"
