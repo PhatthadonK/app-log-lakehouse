@@ -351,4 +351,4 @@ Merging took `bronze.raw_events` from **8 files to 1** (5.2 MB, same 37,760 rows
 
 ## 👤 Author
 
-**[Your name]** · [Your program, university] · [LinkedIn](https://www.linkedin.com/in/your-profile)
+**[Phatthadon Kamnasak]** · [Computer Engineering Digital & Technology, Faculty of Enginnering, Chulalongkorn University] 

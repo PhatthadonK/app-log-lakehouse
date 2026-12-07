@@ -7,12 +7,13 @@
 
 # %%
 import os
-
+from pathlib import Path
 from pyducklake import Catalog
 
-LAKE_DIR = os.getenv("LAKE_DIR", "lakehouse")
-catalog = Catalog("lake", os.path.join(LAKE_DIR, "catalog.ducklake"),
-                  data_path=os.path.join(LAKE_DIR, "data") + "/")
+ROOT = Path.cwd().parent if Path.cwd().name == "notebooks" else Path.cwd()
+os.chdir(ROOT)   # same working folder as the loader, dbt and Airflow
+
+catalog = Catalog("lake", "lakehouse/catalog.ducklake", data_path="lakehouse/data/")
 table = catalog.load_table(("bronze", "raw_events"))
 con = catalog.connection
 BRONZE = "lake.bronze.raw_events"

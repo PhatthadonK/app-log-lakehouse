@@ -122,10 +122,10 @@ Retention close to 100% comes from how the generator picks users. The README say
 - The whole run then finished 4/4 green: ingest → freshness → silver → gold.
 
 ## Still open (manual)
-- [ ] Screenshots: `docs/lineage.png` (`dbt docs serve`) and `docs/time_travel.png`. The README has TODO comments where they go.
-- [ ] Retake `docs/airflow_grid.png`, which now has 4 tasks.
-- [ ] `app_log_lakehouse_data_flow_map.png` in the repo root: move it to `docs/` and link it, or delete it.
-- [ ] Fill in the README Author section.
-- [ ] Known v2 test-data issues:
+- [X] Screenshots: `docs/lineage.png` (`dbt docs serve`).
+- [X] Retake `docs/airflow_grid.png`, which now has 4 tasks.
+- [X] `app_log_lakehouse_data_flow_map.png` in the repo root: move it to `docs/` and link it, or delete it.
+- [X] Fill in the README Author section.
+- [X] Known v2 test-data issues:
   - Backfill `event_id`s depend only on the seed while dates depend on today, so the same seed run on two days collides.
   - Late events are all loaded in the first run, so the 2-day lookback is never exercised.
