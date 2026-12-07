@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: events_clean
+    description: Deduplicated, typed events. One row per event_id.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: event_ts
+        data_tests: [not_null]
+      - name: event_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [app_open, search, view_item, add_to_cart, remove_from_cart, checkout, purchase]

@@ -16,3 +16,8 @@ lakehouse/
 
 # Secrets
 .env
+
+# dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/

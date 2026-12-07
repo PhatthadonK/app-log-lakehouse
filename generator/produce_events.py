@@ -298,6 +298,9 @@ def main():
     users = build_users(args.users, args.days, rng)
     producer = create_producer(args.dry_run)
 
+    if args.mode == "live":
+        rng = random.Random()
+
     start = time.monotonic()
     try:
         if args.mode == "backfill":

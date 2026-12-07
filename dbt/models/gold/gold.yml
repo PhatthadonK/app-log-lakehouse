@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: fact_events
+    description: One row per unique app event
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: user_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_user')
+                field: user_key
+      - name: item_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_item')
+                field: item_key
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: event_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [app_open, search, view_item, add_to_cart, remove_from_cart, checkout, purchase]
+      - name: device
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [ios, android, web]
+
+  - name: dim_user
+    columns:
+      - name: user_key
+        data_tests: [unique, not_null]
+
+  - name: dim_item
+    columns:
+      - name: item_key
+        data_tests: [unique, not_null]
+
+  - name: dim_date
+    columns:
+      - name: date_key
+        data_tests: [unique, not_null]
+
+  - name: fct_sessions
+    columns:
+      - name: session_id
+        data_tests: [unique, not_null]

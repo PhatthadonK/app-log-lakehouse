@@ -1,0 +1,115 @@
+[0m19:13:04.165501 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'start', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A617070E0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A5F290E10>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A64157890>]}
+
+
+============================== 19:13:04.172235 | ac67ec17-31a5-48cf-af82-62d8aaef3b96 ==============================
+[0m19:13:04.172235 [info ] [MainThread]: Running with dbt=1.12.8
+[0m19:13:04.172913 [debug] [MainThread]: running dbt with arguments {'static_parser': 'True', 'no_print': 'None', 'version_check': 'True', 'target_path': 'None', 'warn_error_options': 'WarnErrorOptionsV2(error=[], warn=[], silence=[])', 'maximum_seed_size_mib': '1', 'printer_width': '80', 'write_json': 'True', 'empty': 'None', 'log_cache_events': 'False', 'introspect': 'True', 'cache_selected_only': 'False', 'fail_fast': 'False', 'debug': 'False', 'log_format': 'default', 'profiles_dir': 'C:\\Users\\Ceaza\\.dbt', 'send_anonymous_usage_stats': 'True', 'quiet': 'False', 'warn_error': 'None', 'partial_parse': 'True', 'indirect_selection': 'eager', 'hints_enabled': 'True', 'invocation_command': 'dbt init', 'use_experimental_parser': 'False', 'use_colors': 'True', 'log_path': 'logs'}
+[0m19:13:04.203282 [info ] [MainThread]: Creating dbt configuration folder at C:\Users\Ceaza\.dbt
+[0m19:13:42.313886 [error] [MainThread]: [[31mERROR[0m]: Encountered an error:
+
+[0m19:13:42.319162 [error] [MainThread]: Traceback (most recent call last):
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\requires.py", line 198, in wrapper
+    result, success = func(*args, **kwargs)
+                      ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\requires.py", line 144, in wrapper
+    return func(*args, **kwargs)
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\main.py", line 504, in init
+    results = task.run()
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\task\init.py", line 340, in run
+    project_name = self.get_valid_project_name()
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\task\init.py", line 281, in get_valid_project_name
+    name = click.prompt("Enter a name for your project (letters, digits, underscore)")
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\click\termui.py", line 262, in prompt
+    value = prompt_func(prompt)
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\click\termui.py", line 245, in prompt_func
+    raise Abort() from None
+click.exceptions.Abort
+
+[0m19:13:42.320737 [debug] [MainThread]: Command `dbt init` failed at 19:13:42.320560 after 38.35 seconds
+[0m19:13:42.321216 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'end', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A641E6D70>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A642D55B0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x0000027A6418E9C0>]}
+[0m19:13:42.321689 [debug] [MainThread]: Flushing usage events
+[0m19:13:43.851035 [debug] [MainThread]: An error was encountered while trying to flush usage events
+[0m19:13:50.913168 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'start', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4C1DC70E0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4BF94CE10>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4C4813890>]}
+
+
+============================== 19:13:50.918532 | a6777e40-ec7b-4ea8-b672-1781467e5482 ==============================
+[0m19:13:50.918532 [info ] [MainThread]: Running with dbt=1.12.8
+[0m19:13:50.919221 [debug] [MainThread]: running dbt with arguments {'static_parser': 'True', 'no_print': 'None', 'maximum_seed_size_mib': '1', 'target_path': 'None', 'warn_error_options': 'WarnErrorOptionsV2(error=[], warn=[], silence=[])', 'version_check': 'True', 'printer_width': '80', 'write_json': 'True', 'introspect': 'True', 'log_cache_events': 'False', 'empty': 'None', 'cache_selected_only': 'False', 'log_format': 'default', 'debug': 'False', 'fail_fast': 'False', 'profiles_dir': 'C:\\Users\\Ceaza\\.dbt', 'send_anonymous_usage_stats': 'True', 'quiet': 'False', 'warn_error': 'None', 'partial_parse': 'True', 'invocation_command': 'dbt init app_log_lakehouse --skip-profile-setup', 'hints_enabled': 'True', 'use_colors': 'True', 'use_experimental_parser': 'False', 'indirect_selection': 'eager', 'log_path': 'logs'}
+[0m19:13:50.948823 [debug] [MainThread]: Starter project path: C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\include\starter_project
+[0m19:13:50.972265 [info ] [MainThread]: Your new dbt project "app_log_lakehouse" was created!
+Initialized new project in C:\Users\Ceaza\project\app-log-lakehouse\app_log_lakehouse\app_log_lakehouse
+
+For more information on how to configure the profiles.yml file,
+please consult the dbt documentation here:
+
+  https://docs.getdbt.com/docs/configure-your-profile
+
+One more thing:
+
+Need help? Don't hesitate to reach out to us via GitHub issues or on Slack:
+
+  https://community.getdbt.com/
+
+Happy modeling!
+
+[0m19:13:50.973815 [debug] [MainThread]: Command `dbt init` succeeded at 19:13:50.973672 after 0.25 seconds
+[0m19:13:50.974205 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'end', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4C48A48A0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4C48ACCB0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001C4C4855BF0>]}
+[0m19:13:50.974657 [debug] [MainThread]: Flushing usage events
+[0m19:13:52.092816 [debug] [MainThread]: An error was encountered while trying to flush usage events
+[0m19:14:47.108836 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'start', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FCC070E0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FA790E10>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FF65B890>]}
+
+
+============================== 19:14:47.114164 | e9df7f29-6510-4135-819f-8a369c5d8b9c ==============================
+[0m19:14:47.114164 [info ] [MainThread]: Running with dbt=1.12.8
+[0m19:14:47.114839 [debug] [MainThread]: running dbt with arguments {'maximum_seed_size_mib': '1', 'no_print': 'None', 'static_parser': 'True', 'warn_error_options': 'WarnErrorOptionsV2(error=[], warn=[], silence=[])', 'target_path': 'None', 'version_check': 'True', 'printer_width': '80', 'write_json': 'True', 'empty': 'None', 'log_cache_events': 'False', 'introspect': 'True', 'cache_selected_only': 'False', 'fail_fast': 'False', 'debug': 'False', 'log_format': 'default', 'partial_parse': 'True', 'send_anonymous_usage_stats': 'True', 'quiet': 'False', 'warn_error': 'None', 'profiles_dir': 'C:\\Users\\Ceaza\\.dbt', 'use_colors': 'True', 'hints_enabled': 'True', 'invocation_command': 'dbt init', 'use_experimental_parser': 'False', 'indirect_selection': 'eager', 'log_path': 'logs'}
+[0m19:14:53.445967 [error] [MainThread]: [[31mERROR[0m]: Encountered an error:
+
+[0m19:14:53.450471 [error] [MainThread]: Traceback (most recent call last):
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\requires.py", line 198, in wrapper
+    result, success = func(*args, **kwargs)
+                      ~~~~^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\requires.py", line 144, in wrapper
+    return func(*args, **kwargs)
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\cli\main.py", line 504, in init
+    results = task.run()
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\task\init.py", line 340, in run
+    project_name = self.get_valid_project_name()
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\task\init.py", line 281, in get_valid_project_name
+    name = click.prompt("Enter a name for your project (letters, digits, underscore)")
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\click\termui.py", line 262, in prompt
+    value = prompt_func(prompt)
+  File "C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\click\termui.py", line 245, in prompt_func
+    raise Abort() from None
+click.exceptions.Abort
+
+[0m19:14:53.451980 [debug] [MainThread]: Command `dbt init` failed at 19:14:53.451826 after 6.53 seconds
+[0m19:14:53.452450 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'end', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FF6E6D70>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FF7D95B0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x00000255FF6829C0>]}
+[0m19:14:53.452960 [debug] [MainThread]: Flushing usage events
+[0m19:14:55.098574 [debug] [MainThread]: An error was encountered while trying to flush usage events
+[0m19:16:15.887642 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'start', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8B15370E0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8AF0BCE10>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8B3F8B890>]}
+
+
+============================== 19:16:15.897752 | e6451766-566c-4a61-9960-fbc9f380dbbc ==============================
+[0m19:16:15.897752 [info ] [MainThread]: Running with dbt=1.12.8
+[0m19:16:15.898561 [debug] [MainThread]: running dbt with arguments {'maximum_seed_size_mib': '1', 'no_print': 'None', 'static_parser': 'True', 'target_path': 'None', 'version_check': 'True', 'warn_error_options': 'WarnErrorOptionsV2(error=[], warn=[], silence=[])', 'printer_width': '80', 'write_json': 'True', 'introspect': 'True', 'log_cache_events': 'False', 'empty': 'None', 'cache_selected_only': 'False', 'log_format': 'default', 'debug': 'False', 'fail_fast': 'False', 'profiles_dir': 'C:\\Users\\Ceaza\\.dbt', 'send_anonymous_usage_stats': 'True', 'quiet': 'False', 'warn_error': 'None', 'partial_parse': 'True', 'use_colors': 'True', 'hints_enabled': 'True', 'invocation_command': 'dbt init app_log_lakehouse --skip-profile-setup', 'use_experimental_parser': 'False', 'indirect_selection': 'eager', 'log_path': 'logs'}
+[0m19:16:15.932333 [debug] [MainThread]: Starter project path: C:\Users\Ceaza\miniconda3\envs\dsde\Lib\site-packages\dbt\include\starter_project
+[0m19:16:15.957677 [info ] [MainThread]: Your new dbt project "app_log_lakehouse" was created!
+Initialized new project in C:\Users\Ceaza\project\app-log-lakehouse\app_log_lakehouse\app_log_lakehouse
+
+For more information on how to configure the profiles.yml file,
+please consult the dbt documentation here:
+
+  https://docs.getdbt.com/docs/configure-your-profile
+
+One more thing:
+
+Need help? Don't hesitate to reach out to us via GitHub issues or on Slack:
+
+  https://community.getdbt.com/
+
+Happy modeling!
+
+[0m19:16:15.959437 [debug] [MainThread]: Command `dbt init` succeeded at 19:16:15.959264 after 0.27 seconds
+[0m19:16:15.959879 [debug] [MainThread]: Sending event: {'category': 'dbt', 'action': 'invocation', 'label': 'end', 'context': [<snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8B40148A0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8B401CCB0>, <snowplow_tracker.self_describing_json.SelfDescribingJson object at 0x000001A8B3FC5BF0>]}
+[0m19:16:15.960379 [debug] [MainThread]: Flushing usage events
+[0m19:16:17.524303 [debug] [MainThread]: An error was encountered while trying to flush usage events

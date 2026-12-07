@@ -1,0 +1,13 @@
+app_log_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: ":memory:"
+      extensions:
+        - ducklake
+      attach:
+        - path: "ducklake:lakehouse/catalog.ducklake"
+          alias: lake
+      settings:
+        TimeZone: UTC

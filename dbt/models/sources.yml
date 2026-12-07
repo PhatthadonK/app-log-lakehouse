@@ -1,0 +1,9 @@
+version: 2
+
+sources:
+  - name: bronze
+    database: lake
+    schema: bronze
+    tables:
+      - name: raw_events
+        description: Raw app events from Kafka, one row per message (duplicates included)
