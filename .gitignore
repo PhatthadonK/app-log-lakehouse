@@ -24,3 +24,7 @@ dbt/logs/
 # Logs and per-user tool state
 logs/
 dbt/.user.yml
+
+# v2: benchmark inputs/outputs and the Iceberg warehouse (generated)
+v2/data/
+v2/warehouse/

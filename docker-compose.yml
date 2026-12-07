@@ -82,6 +82,23 @@ services:
       - .:/opt/project # your repo, including lakehouse/ and dbt/
       - airflow_home:/opt/airflow # Airflow's own database + logs survive restarts
 
+  # v2: Spark + DuckDB in one image for the benchmark. Only starts with `--profile v2`
+  # (or `docker compose run --rm spark <cmd>`).
+  spark:
+    profiles: ["v2"]
+    build:
+      context: .
+      dockerfile: v2/Dockerfile
+    container_name: spark
+    working_dir: /opt/project
+    command: sleep infinity
+    cpus: 4 # same cap for both engines; benchmark.py pins threads / local[4] to match
+    mem_limit: 8g
+    volumes:
+      - .:/opt/project
+      - ivy_cache:/home/spark/.ivy2 # Maven jars (Iceberg runtime) downloaded once
+
 volumes:
   kafka_data:
   airflow_home:
+  ivy_cache:

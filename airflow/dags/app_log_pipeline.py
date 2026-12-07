@@ -67,7 +67,8 @@ with DAG(
 
     dbt_gold = BashOperator(
         task_id="dbt_build_gold",
-        bash_command=f"{PROJECT_BIN}/dbt build --select gold",
+        # `items` is the dim_item seed: `--select gold` alone would not build it on a fresh lake
+        bash_command=f"{PROJECT_BIN}/dbt build --select items gold",
         cwd=PROJECT_DIR,
         env=TASK_ENV,
         append_env=True,
