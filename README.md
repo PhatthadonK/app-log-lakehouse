@@ -2,7 +2,7 @@
 
 An end-to-end data pipeline that turns raw application event logs into a trusted, analytics-ready star schema, built on a **medallion lakehouse** (bronze → silver → gold) with **Kafka**, **DuckLake**, **dbt**, and **Airflow**.
 
-> ✅ **Status:** v1 complete. Kafka → DuckLake → dbt → Airflow, running end to end with one trigger. A scale-out v2 (Spark + Iceberg) is next. See [Roadmap](#-roadmap).
+> ✅ **Status:** v1 complete. Kafka → DuckLake → dbt → Airflow, running end to end with one trigger. v2 adds a PySpark version of silver that matches dbt row for row, an Iceberg time travel demo, and a DuckDB vs Spark benchmark. See [v2](#-v2-duckdb-vs-spark) and the [Roadmap](#-roadmap).
 
 ![Architecture](docs/architecture_v1.png)
 
@@ -58,7 +58,7 @@ An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_source_freshness → dbt
 - **Reference data as a seed:** the item catalog (category, list price) is a dbt seed exported by the generator, not guessed from events.
 - **One writer at a time:** the DuckLake catalog is a single DuckDB file, so the DAG uses `max_active_runs=1`.
 - **Isolated dependencies:** the Airflow image runs project code from a separate virtualenv, so dbt and pyducklake can't conflict with Airflow's own packages.
-- **Single-node first:** at this data volume, DuckDB is faster and far lighter than Spark. A Spark + Iceberg version is planned as v2 for comparison.
+- **Single-node first:** at this data volume, DuckDB is faster and far lighter than Spark. v2 measures this claim: see [DuckDB vs Spark](#-v2-duckdb-vs-spark).
 
 ---
 
@@ -107,6 +107,14 @@ app-log-lakehouse/
 ├── analysis/
 │   └── analyst_questions.sql       # the 5 business questions
 ├── notebooks/                      # exploration + time travel demo
+├── v2/                             # Spark + Iceberg version and the benchmark (docker compose --profile v2)
+│   ├── Dockerfile                  # spark:4.1.2-python3 + DuckDB 1.5.6 in the same image
+│   ├── export_inputs.py            # lake -> Parquet inputs at 1x / 10x / 50x
+│   ├── silver_spark.py             # silver in PySpark (+ Iceberg table)
+│   ├── silver_duckdb.sql           # silver as plain DuckDB SQL (dbt's compiled logic)
+│   ├── compare.py                  # EXCEPT ALL: dbt vs DuckDB vs Spark
+│   ├── benchmark.py                # runtime + peak memory, median of 3
+│   └── iceberg_time_travel.py      # snapshots + VERSION AS OF
 ├── docs/                           # architecture + Airflow screenshots, v1 review gaps
 └── README.md
 ```
@@ -317,6 +325,70 @@ Merging took `bronze.raw_events` from **8 files to 1** (5.2 MB, same 37,760 rows
 
 ---
 
+## ⚡ v2: DuckDB vs Spark
+
+The same silver cleaning, written twice: as DuckDB SQL (dbt's logic) and as PySpark. Same input file, same output (Parquet), same container with 4 CPUs and 8 GB.
+
+```bash
+python v2/export_inputs.py                                  # lake -> v2/data/*.parquet (1x, 10x, 50x), Airflow idle
+docker compose --profile v2 build spark
+python v2/benchmark.py all --repeats 3                      # driver on the host, runs in fresh containers
+```
+
+### Same results, two engines
+
+`v2/compare.py` reads three outputs and runs `A EXCEPT ALL B` in both directions for each pair, on all 16 columns:
+
+| Pair | Rows only in one side |
+|---|---|
+| DuckDB SQL vs PySpark | 0 / 0 |
+| dbt (in the lakehouse) vs DuckDB SQL | 0 / 0 |
+| dbt vs PySpark | 0 / 0 |
+
+All three have 37,024 rows. I checked the check: shifting 5 timestamps by 7 hours makes it report exactly those 5 rows.
+
+The Spark time zone trap is real. With a session time zone of `Asia/Bangkok`, `2026/11/28 05:00:00` is stored as `2026-11-27 22:00 UTC`. So the session is pinned to UTC, and `v2/test_parse_event_ts.py` reuses the dbt unit test fixture (3 formats, same instant).
+
+Other differences from the dbt model:
+- **ANSI mode:** Spark 4 raises an error on a bad cast, so the code uses `try_cast` and `try_to_timestamp`.
+- **No interval type in Iceberg:** `ingest_delay` becomes `ingest_delay_us` (microseconds) in both engines.
+- **INT96 timestamps:** Spark's old default; it writes `TIMESTAMP_MICROS` so DuckDB reads real instants.
+
+### Benchmark results
+
+Median of 3 runs, each in a fresh container. Runtime is the whole engine process, including JVM or interpreter start-up. Memory is the container's peak (`memory.peak`).
+
+| Input rows | Silver rows out | DuckDB (s) | Spark (s) | DuckDB peak MB | Spark peak MB |
+|---:|---:|---:|---:|---:|---:|
+| 37,760 | 37,024 | 0.6 | 16.1 | 64 | 903 |
+| 377,600 | 370,240 | 0.8 | 18.5 | 271 | 1,138 |
+| 1,888,000 | 1,851,200 | 2.5 | 22.0 | 806 | 1,704 |
+
+Per-run numbers are in `v2/results.json`.
+
+**What this shows:** DuckDB is faster and lighter at every size I tested. The gap narrows as data grows (27× faster at 1×, 9× at 50×), because Spark's time barely moves (16 → 22 s): most of it is fixed cost for the JVM, planning and task scheduling. DuckDB's time grows with the data (0.6 → 2.5 s). I did not reach a crossover at 1.9 million rows, and I did not measure beyond that.
+
+**Caveats:**
+- Spark ran in **local mode on one machine**, not on a cluster. This compares engines on a single node, not Spark's scale-out.
+- Peak memory includes the OS page cache for the Parquet files, the same for both engines. It is not heap size.
+- The inputs are copies of one 7-day dataset with suffixed IDs, so the shape of the data does not change between sizes.
+- DuckDB's 0.6 s at 1× is close to the cost of starting a container process, so the 1× ratio is the least precise.
+
+**When Spark would win:** data that does not fit on one machine, or work that needs to be spread over a cluster (and streaming). At 1.9 million rows, a single DuckDB process used under 1 GB.
+
+### Iceberg time travel
+
+`v2/iceberg_time_travel.py` writes silver as an Iceberg table in two commits, then reads the first one back:
+
+| Snapshot | Rows (`VERSION AS OF`) |
+|---|---:|
+| 1 (older half of the events) | 18,510 |
+| 2 (all events) | 37,024 |
+
+**DuckLake vs Iceberg:** DuckLake stores snapshots as rows in a SQL catalog (`ducklake_snapshots`), so listing and querying history is plain SQL. Iceberg stores them as metadata files next to the data (a metadata JSON plus manifest lists), so any engine can read a table with no database, but history lives in files and is listed through a metadata table (`table.snapshots`). The catalog here is Iceberg's local Hadoop catalog (`v2/warehouse`, git-ignored), not MinIO or a REST catalog.
+
+---
+
 ## 🗺️ Roadmap
 
 **v1: single-node lakehouse**
@@ -327,10 +399,10 @@ Merging took `bronze.raw_events` from **8 files to 1** (5.2 MB, same 37,760 rows
 - [x] **Sprint 6:** architecture diagram, results, documentation
 - [x] **v1 hardening:** fail-loud loader, freshness check, unit tests, item seed, file compaction (see [docs/v1_gaps.md](docs/v1_gaps.md))
 
-**v2: scale-out version (planned)**
-- [ ] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
+**v2: scale-out version**
+- [x] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
 - [ ] Spark Structured Streaming: Kafka → bronze in near real time
-- [ ] Rebuild on Apache Iceberg (+ MinIO + Trino) and compare with DuckLake
+- [ ] Rebuild on Apache Iceberg (+ MinIO + Trino) and compare with DuckLake *(partly done: Iceberg time travel demo with a local catalog)*
 - [ ] Postgres DuckLake catalog for multiple concurrent writers
 - [ ] Dashboard (Streamlit / Evidence / Superset)
 - [ ] GitHub Actions CI running `dbt build` on every push

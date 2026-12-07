@@ -1,0 +1,74 @@
+[
+  {
+    "engine": "duckdb",
+    "scale": 1,
+    "output_rows": 37024,
+    "seconds": 0.572519848,
+    "peak_mb": 64.462848,
+    "all_seconds": [
+      0.65,
+      0.48,
+      0.57
+    ]
+  },
+  {
+    "engine": "spark",
+    "scale": 1,
+    "output_rows": 37024,
+    "seconds": 16.140335959,
+    "peak_mb": 903.274496,
+    "all_seconds": [
+      17.13,
+      16.14,
+      12.94
+    ]
+  },
+  {
+    "engine": "duckdb",
+    "scale": 10,
+    "output_rows": 370240,
+    "seconds": 0.773559535,
+    "peak_mb": 271.38048,
+    "all_seconds": [
+      0.78,
+      0.76,
+      0.77
+    ]
+  },
+  {
+    "engine": "spark",
+    "scale": 10,
+    "output_rows": 370240,
+    "seconds": 18.457881003,
+    "peak_mb": 1138.0736,
+    "all_seconds": [
+      17.79,
+      18.63,
+      18.46
+    ]
+  },
+  {
+    "engine": "duckdb",
+    "scale": 50,
+    "output_rows": 1851200,
+    "seconds": 2.523406248,
+    "peak_mb": 806.084608,
+    "all_seconds": [
+      2.52,
+      2.11,
+      2.66
+    ]
+  },
+  {
+    "engine": "spark",
+    "scale": 50,
+    "output_rows": 1851200,
+    "seconds": 21.977819653,
+    "peak_mb": 1703.624704,
+    "all_seconds": [
+      21.98,
+      23.59,
+      21.04
+    ]
+  }
+]
