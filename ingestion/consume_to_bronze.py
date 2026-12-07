@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 
 import pyarrow as pa
-from confluent_kafka import Consumer, KafkaError
+from confluent_kafka import Consumer, KafkaError, Message
 from pyducklake import (
     BigIntType,
     BooleanType,
@@ -129,7 +129,7 @@ def to_text(value):
     return None if value is None else str(value)
 
 
-def to_row(msg: confluent_kafka.Message):
+def to_row(msg: Message):
     """Kafka message -> one bronze row. Never raises on bad payloads."""
     raw = msg.value().decode("utf-8", errors="replace") if msg.value() is not None else None
 

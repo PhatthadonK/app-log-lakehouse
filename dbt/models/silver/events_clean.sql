@@ -1,16 +1,18 @@
+{{
+    config(
+        materialized='incremental',
+        incremental_strategy='delete+insert',
+        unique_key='event_date'
+    )
+}}
+
+{% set run_date = var('run_date', none) %}
+{% set lookback_days = var('lookback_days', 2) %}
+
 with src as (
     select *
     from {{ source('bronze', 'raw_events') }}
     where not coalesce(parse_error, false)
-),
-
-deduped as (
-    select *
-    from src
-    qualify row_number() over (
-        partition by event_id
-        order by kafka_partition, kafka_offset
-    ) = 1
 ),
 
 parsed as (
@@ -26,7 +28,28 @@ parsed as (
             -- '2026-11-28T05:00:00+00:00' (ISO 8601 with offset)
             else try_cast(event_ts as timestamptz)
         end as event_ts_parsed
-    from deduped
+    from src
+),
+
+windowed as (
+    select *
+    from parsed
+    where event_ts_parsed is not null
+    {% if is_incremental() and run_date is not none %}
+      -- rebuild only [run_date - lookback_days, run_date]; late events inside the window are picked up
+      and cast(event_ts_parsed as date)
+          between cast('{{ run_date }}' as date) - {{ lookback_days }}
+              and cast('{{ run_date }}' as date)
+    {% endif %}
+),
+
+deduped as (
+    select *
+    from windowed
+    qualify row_number() over (
+        partition by event_id
+        order by kafka_partition, kafka_offset
+    ) = 1
 )
 
 select
@@ -45,5 +68,4 @@ select
     ingest_ts - event_ts_parsed             as ingest_delay,
     kafka_partition,
     kafka_offset
-from parsed
-where event_ts_parsed is not null
+from deduped
