@@ -4,10 +4,11 @@ app_log_lakehouse:
     dev:
       type: duckdb
       path: ":memory:"
-      extensions:
-        - ducklake
+      extensions: [ducklake, postgres]
       attach:
-        - path: "ducklake:lakehouse/catalog.ducklake"
+        - path: "ducklake:{{ env_var('LAKE_CATALOG', 'lakehouse/catalog.ducklake') }}"
           alias: lake
+          options:
+            data_path: lakehouse/data/
       settings:
         TimeZone: UTC

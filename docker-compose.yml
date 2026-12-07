@@ -71,6 +71,8 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
     ports:
       - "8081:8080" # 8080 is taken by kafka-ui
     environment:
@@ -78,6 +80,7 @@ services:
       AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true" # no login: local dev only
       KAFKA_BOOTSTRAP: kafka:19092 # DOCKER listener (consume_to_bronze.py reads this)
+      LAKE_CATALOG: "postgres:dbname=ducklake host=postgres user=lake password=${LAKE_PG_PASSWORD}"
     volumes:
       - .:/opt/project # your repo, including lakehouse/ and dbt/
       - airflow_home:/opt/airflow # Airflow's own database + logs survive restarts
@@ -90,6 +93,10 @@ services:
       context: .
       dockerfile: v2/Dockerfile
     container_name: spark
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      AWS_REGION: us-east-1
     working_dir: /opt/project
     command: sleep infinity
     cpus: 4 # same cap for both engines; benchmark.py pins threads / local[4] to match
@@ -98,7 +105,60 @@ services:
       - .:/opt/project
       - ivy_cache:/home/spark/.ivy2 # Maven jars (Iceberg runtime) downloaded once
 
+  postgres:
+    image: postgres:17
+    container_name: postgres
+    environment:
+      POSTGRES_USER: lake
+      POSTGRES_PASSWORD: ${LAKE_PG_PASSWORD} # from .env (already git-ignored)
+      POSTGRES_DB: ducklake
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pg_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lake -d ducklake"]
+      interval: 5s
+      retries: 10
+
+  s3:
+    image: rustfs/rustfs:1.0.7
+    profiles: ["v2"]
+    environment:
+      {
+        RUSTFS_ACCESS_KEY: "${S3_ACCESS_KEY}",
+        RUSTFS_SECRET_KEY: "${S3_SECRET_KEY}",
+      }
+    ports: ["127.0.0.1:9100:9000", "127.0.0.1:9101:9001"]
+    volumes: [s3_data:/data]
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.10.1
+    user: "0:0"
+    profiles: ["v2"]
+    environment:
+      CATALOG_WAREHOUSE: s3://lake/warehouse
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://s3:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_URI: jdbc:sqlite:file:/catalog/iceberg.db # default is in-memory: a restart forgets all tables
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+      AWS_REGION: us-east-1
+    volumes: [iceberg_catalog:/catalog]
+
+  trino:
+    image: trinodb/trino:484
+    profiles: ["v2"]
+    mem_limit: 3g # Trino sizes its heap from the container limit
+    ports: ["127.0.0.1:8090:8080"]
+    environment:
+      { S3_ACCESS_KEY: "${S3_ACCESS_KEY}", S3_SECRET_KEY: "${S3_SECRET_KEY}" }
+    volumes:
+      ["./v2/trino/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro"]
+
 volumes:
   kafka_data:
   airflow_home:
   ivy_cache:
+  pg_data:
+  s3_data:
+  iceberg_catalog:

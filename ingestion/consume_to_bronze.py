@@ -42,9 +42,7 @@ GROUP_ID = os.getenv("KAFKA_GROUP_ID", "bronze-loader")
 
 LAKE_DIR = os.getenv("LAKE_DIR", "lakehouse")
 CATALOG_NAME = "lake"
-CATALOG_URI = os.path.join(
-    LAKE_DIR, "catalog.ducklake"
-)  # DuckDB file as the metadata catalog
+CATALOG_URI = os.getenv("LAKE_CATALOG", os.path.join(LAKE_DIR, "catalog.ducklake"))
 DATA_PATH = os.path.join(LAKE_DIR, "data") + "/"  # Parquet files go here
 TABLE_ID = ("bronze", "raw_events")
 

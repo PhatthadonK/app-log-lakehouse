@@ -28,3 +28,6 @@ dbt/.user.yml
 # v2: benchmark inputs/outputs and the Iceberg warehouse (generated)
 v2/data/
 v2/warehouse/
+
+v2/checkpoints/
+spark-warehouse/
