@@ -424,7 +424,7 @@ Gold was rebuilt in Spark SQL (`v2/gold_spark.py`) on an Iceberg REST catalog wi
 | Where metadata lives | SQL tables (`ducklake_*`) in a DuckDB file or Postgres; one transaction can span tables | JSON + manifest files next to the data in S3; the REST catalog (SQLite here) only points to the latest one |
 | Services to run | none for the file catalog; 1 Postgres container for the shared catalog | S3 (RustFS), REST catalog, Trino, Spark: 4 containers |
 | Memory (idle, measured) | DuckDB runs inside the process; Postgres 43 MiB | Trino 1.44 GiB of its 3 GiB limit, REST catalog 196 MiB, S3 52 MiB |
-| Setup effort | `pip install` + one compose service | ~6 config files and several fixes on the way (host port clash, root-owned volumes, jar cache, S3 path-style access) |
+| Setup effort | `pip install` + one compose service | 4 new compose services, a Trino catalog file, Spark catalog settings, and several fixes on the way (host port clash, root-owned volumes, jar cache, S3 path-style access) |
 | `fact_events` files / size | 1 Parquet file, 1,955 KB | 2 Parquet files, 1,215 KB (different writer and compression, so not a like-for-like size claim) |
 | Snapshots | 38 in the whole lake (one counter for every table) | 1 per table (`createOrReplace` once) |
 | Time travel | `SELECT * FROM lake.t AT (VERSION => 12)` | Trino: `SELECT * FROM t FOR VERSION AS OF <snapshot_id>`; Spark: `VERSION AS OF` |
