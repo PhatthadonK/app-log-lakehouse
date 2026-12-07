@@ -416,6 +416,22 @@ Per-run numbers are in `v2/results.json`.
 
 **DuckLake vs Iceberg:** DuckLake stores snapshots as rows in a SQL catalog (`ducklake_snapshots`), so listing and querying history is plain SQL. Iceberg stores them as metadata files next to the data (a metadata JSON plus manifest lists), so any engine can read a table with no database, but history lives in files and is listed through a metadata table (`table.snapshots`). The catalog here is Iceberg's local Hadoop catalog (`v2/warehouse`, git-ignored), not MinIO or a REST catalog.
 
+### DuckLake vs Iceberg (same gold, both built from the same 37,760 events)
+Gold was rebuilt in Spark SQL (`v2/gold_spark.py`) on an Iceberg REST catalog with S3 storage (RustFS) and read back through Trino. `v2/compare_gold.py` and `v2/compare_gold_all.py` compare it with the dbt/DuckLake gold row by row (`EXCEPT ALL` both ways): **all 5 tables match, 0 differing rows** (`fact_events` 37,024 rows, `fct_sessions` 5,831, `dim_user` 486, `dim_item` 200, `dim_date` 8). Two intended differences: `session_length` is stored as `session_length_us` (Iceberg has no interval type), and `fct_sessions.device` is left out of the check because it is `any_value()`.
+
+| | DuckLake | Iceberg (REST catalog + S3 + Trino) |
+|---|---|---|
+| Where metadata lives | SQL tables (`ducklake_*`) in a DuckDB file or Postgres; one transaction can span tables | JSON + manifest files next to the data in S3; the REST catalog (SQLite here) only points to the latest one |
+| Services to run | none for the file catalog; 1 Postgres container for the shared catalog | S3 (RustFS), REST catalog, Trino, Spark: 4 containers |
+| Memory (idle, measured) | DuckDB runs inside the process; Postgres 43 MiB | Trino 1.44 GiB of its 3 GiB limit, REST catalog 196 MiB, S3 52 MiB |
+| Setup effort | `pip install` + one compose service | ~6 config files and several fixes on the way (host port clash, root-owned volumes, jar cache, S3 path-style access) |
+| `fact_events` files / size | 1 Parquet file, 1,955 KB | 2 Parquet files, 1,215 KB (different writer and compression, so not a like-for-like size claim) |
+| Snapshots | 38 in the whole lake (one counter for every table) | 1 per table (`createOrReplace` once) |
+| Time travel | `SELECT * FROM lake.t AT (VERSION => 12)` | Trino: `SELECT * FROM t FOR VERSION AS OF <snapshot_id>`; Spark: `VERSION AS OF` |
+| Multi-engine | DuckDB (+ DuckLake extension) | Spark, Trino, Flink, DuckDB read the same table |
+
+Takeaway: for one node and one team, DuckLake gives the same answers with far less to run. Iceberg's cost buys engine independence: the same tables were written by Spark and read by Trino with no copy.
+
 ---
 
 ## 🗺️ Roadmap
@@ -431,7 +447,7 @@ Per-run numbers are in `v2/results.json`.
 **v2: scale-out version**
 - [x] PySpark batch job for silver + benchmark against dbt/DuckDB (runtime, memory, setup effort)
 - [x] Spark Structured Streaming: Kafka → Iceberg bronze (`v2/stream_bronze.py`, `availableNow` trigger + checkpoint). 37,760 rows with 37,760 distinct (partition, offset) read through Trino; a second run added 0 rows; 0 rows differ from the loader's bronze on 8 columns (EXCEPT ALL both ways); 400 new events later were picked up as exactly +400. Runs as a manual job: Airflow can't call `spark-submit` in another container without the Docker socket
-- [ ] Rebuild on Apache Iceberg (+ S3 + Trino) and compare with DuckLake *(partly done: gold built in Spark SQL on an Iceberg REST catalog + RustFS; `fact_events` read through Trino matches DuckLake exactly, 37,024 rows, 0 differing rows both ways; the other 4 gold tables and the comparison table are not done)*
+- [x] Rebuild on Apache Iceberg (+ S3 + Trino) and compare with DuckLake: all 5 gold tables match row for row, comparison table in [DuckLake vs Iceberg](#ducklake-vs-iceberg-same-gold-both-built-from-the-same-37760-events). S3 is RustFS because MinIO's images are no longer published
 - [x] Postgres DuckLake catalog (`LAKE_CATALOG`): DAG green on it, bronze / silver / gold = 37,760 / 37,024 / 37,024 and a rerun added 0 duplicates; `ducklake_*` metadata tables live in Postgres. dbt gold and the loader ran against the catalog at the same time without a lock error (the file catalog allows one process); keep `max_active_runs=1` since two overlapping silver delete+insert runs are still unsafe
 - [x] Dashboard (Streamlit): `dashboard/app.py`
 - [x] GitHub Actions CI running `dbt build` on every push (green on `main`)
