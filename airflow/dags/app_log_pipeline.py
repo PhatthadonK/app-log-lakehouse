@@ -1,4 +1,4 @@
-"""App Log Lakehouse: Kafka -> bronze -> dbt silver -> dbt gold, once per day."""
+"""App Log Lakehouse: Kafka -> bronze -> freshness check -> dbt silver -> dbt gold, once per day."""
 
 import os
 from datetime import timedelta
@@ -26,7 +26,7 @@ default_args = {
 
 with DAG(
     dag_id="app_log_pipeline",
-    description="Kafka -> DuckLake bronze -> dbt silver (per date) -> dbt gold",
+    description="Kafka -> DuckLake bronze -> freshness -> dbt silver (per date) -> dbt gold",
     schedule="@daily",
     start_date=pendulum.datetime(2026, 11, 28, tz="UTC"),
     catchup=False,  # don't auto-run every missed day; use `airflow backfill create` on purpose
@@ -43,11 +43,22 @@ with DAG(
         append_env=True,
     )
 
+    # Runs after ingest: ingest_ts is load time, so a stale source means nothing new arrived
+    # (warn after 24 h, fail after 48 h; thresholds live in dbt/models/sources.yml)
+    freshness = BashOperator(
+        task_id="dbt_source_freshness",
+        bash_command=f"{PROJECT_BIN}/dbt source freshness",
+        cwd=PROJECT_DIR,
+        env=TASK_ENV,
+        append_env=True,
+    )
+
+    # Airflow 3: runs triggered without a logical date (CLI/API) have no `ds`, so fall back to run_after
     dbt_silver = BashOperator(
         task_id="dbt_build_silver",
         bash_command=(
             f"{PROJECT_BIN}/dbt build --select silver "
-            "--vars '{run_date: \"{{ ds }}\"}'"
+            "--vars '{run_date: \"{{ ds | default(dag_run.run_after.strftime('%Y-%m-%d')) }}\"}'"
         ),
         cwd=PROJECT_DIR,
         env=TASK_ENV,
@@ -62,4 +73,4 @@ with DAG(
         append_env=True,
     )
 
-    ingest >> dbt_silver >> dbt_gold
+    ingest >> freshness >> dbt_silver >> dbt_gold

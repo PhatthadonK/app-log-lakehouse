@@ -14,3 +14,39 @@ models:
           - accepted_values:
               arguments:
                 values: [app_open, search, view_item, add_to_cart, remove_from_cart, checkout, purchase]
+unit_tests:
+  # Regression test for the 7-hour shift: the same instant in all 3 raw formats must parse to the same UTC time.
+  - name: parses_three_timestamp_formats_to_utc
+    model: events_clean
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('bronze', 'raw_events')
+        rows:
+          - {event_id: iso,   event_type: app_open, event_ts: "2026-11-28T05:00:00+00:00", parse_error: false, kafka_partition: 0, kafka_offset: 1}
+          - {event_id: slash, event_type: app_open, event_ts: "2026/11/28 05:00:00",       parse_error: false, kafka_partition: 0, kafka_offset: 2}
+          - {event_id: epoch, event_type: app_open, event_ts: "1795842000",                parse_error: false, kafka_partition: 0, kafka_offset: 3}
+          - {event_id: bad,   event_type: app_open, event_ts: "not a date",                parse_error: false, kafka_partition: 0, kafka_offset: 4}
+          - {event_id: junk,  event_type: null,     event_ts: null,                        parse_error: true,  kafka_partition: 0, kafka_offset: 5}
+    expect:
+      rows:
+        - {event_id: iso,   event_ts: "2026-11-28 05:00:00+00", event_date: "2026-11-28"}
+        - {event_id: slash, event_ts: "2026-11-28 05:00:00+00", event_date: "2026-11-28"}
+        - {event_id: epoch, event_ts: "2026-11-28 05:00:00+00", event_date: "2026-11-28"}
+
+  - name: dedupes_by_event_id_and_normalizes_values
+    model: events_clean
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('bronze', 'raw_events')
+        rows:
+          - {event_id: e1, user_id: u1,   event_type: " VIEW_ITEM", device: "iOS ", country: "th", event_ts: "2026-11-28T05:00:00+00:00", parse_error: false, kafka_partition: 1, kafka_offset: 10}
+          - {event_id: e1, user_id: u1,   event_type: " VIEW_ITEM", device: "iOS ", country: "th", event_ts: "2026-11-28T05:00:00+00:00", parse_error: false, kafka_partition: 1, kafka_offset: 11}
+          - {event_id: e2, user_id: null, event_type: "Purchase",   device: "web",  country: "SG", event_ts: "2026-11-28T06:00:00+00:00", parse_error: false, kafka_partition: 2, kafka_offset: 3, price: "19.90"}
+    expect:
+      rows:
+        - {event_id: e1, kafka_offset: 10, event_type: view_item, device: ios, country: TH, is_user_missing: false, price: null}
+        - {event_id: e2, kafka_offset: 3,  event_type: purchase,  device: web, country: SG, is_user_missing: true,  price: 19.90}

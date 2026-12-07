@@ -19,3 +19,13 @@ models:
     gold:
       +schema: gold
       +materialized: table
+
+seeds:
+  app_log_lakehouse:
+    +database: lake
+    +schema: silver
+    items:
+      +column_types:
+        item_id: varchar
+        category: varchar
+        price: decimal(10, 2)

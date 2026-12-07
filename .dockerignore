@@ -5,3 +5,5 @@ dbt/target/
 dbt/logs/
 logs/
 __pycache__/
+.vscode/
+.ipynb_checkpoints/

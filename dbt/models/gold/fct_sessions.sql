@@ -1,6 +1,7 @@
 select
     session_id,
-    any_value(user_key)                 as user_key,
+    -- a session can mix '-1' (event with null user_id) and the real user: prefer the real one
+    coalesce(max(user_key) filter (where user_key <> '-1'), '-1') as user_key,
     any_value(device)                   as device,
     min(event_ts)                       as start_ts,
     max(event_ts)                       as end_ts,

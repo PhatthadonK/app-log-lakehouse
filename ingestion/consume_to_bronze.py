@@ -4,6 +4,8 @@ Bronze rules:
   * store everything as received (event fields as strings + original JSON)
   * never drop a message, even if it is not valid JSON (flag it instead)
   * commit Kafka offsets only AFTER the batch is safely written (at-least-once)
+  * fail loudly: exit code 1 if the topic is missing or Kafka reported errors,
+    so the Airflow task turns red instead of "succeeding" with 0 rows
 
 Examples:
     python ingestion/consume_to_bronze.py --exit-when-idle 15   # load everything, then stop
@@ -13,11 +15,12 @@ Examples:
 import argparse
 import json
 import os
+import sys
 import time
 from datetime import datetime, timezone
 
 import pyarrow as pa
-from confluent_kafka import Consumer, KafkaError, Message
+from confluent_kafka import Consumer, KafkaError, KafkaException, Message
 from pyducklake import (
     BigIntType,
     BooleanType,
@@ -125,6 +128,21 @@ def create_consumer():
     })
 
 
+def check_topic(consumer: Consumer) -> bool:
+    """True if TOPIC exists and the broker answers. Prints the reason otherwise."""
+    try:
+        metadata = consumer.list_topics(TOPIC, timeout=10)
+    except KafkaException as exc:
+        print(f"ERROR: cannot reach Kafka at {BOOTSTRAP}: {exc}")
+        return False
+    topic = metadata.topics.get(TOPIC)
+    if topic is None or topic.error is not None:
+        reason = topic.error if topic is not None else "not found"
+        print(f"ERROR: topic '{TOPIC}' is not available: {reason}")
+        return False
+    return True
+
+
 def to_text(value):
     return None if value is None else str(value)
 
@@ -167,11 +185,15 @@ def main():
     ensure_bronze_table(catalog)
 
     consumer = create_consumer()
+    if not check_topic(consumer):
+        consumer.close()
+        return 1
     consumer.subscribe([TOPIC])
     print(f"consuming '{TOPIC}' as group '{GROUP_ID}' -> {CATALOG_NAME}.{'.'.join(TABLE_ID)}")
 
     buffer = []
     total = 0
+    errors = 0
     last_flush = last_message = time.monotonic()
 
     def flush():
@@ -194,6 +216,7 @@ def main():
             for msg in messages:
                 if msg.error():
                     if msg.error().code() != KafkaError._PARTITION_EOF:
+                        errors += 1
                         print(f"kafka error: {msg.error()}")
                     continue
                 buffer.append(to_row(msg))
@@ -211,6 +234,12 @@ def main():
         consumer.close()
         print(f"done: {total:,} events written to bronze")
 
+    # Rows read before an error are already written and committed, so a retry won't duplicate them.
+    if errors:
+        print(f"FAILED: {errors} Kafka error(s) while consuming")
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
