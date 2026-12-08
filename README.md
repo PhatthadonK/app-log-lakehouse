@@ -416,6 +416,25 @@ Per-run numbers are in `v2/results.json`.
 
 **DuckLake vs Iceberg:** DuckLake stores snapshots as rows in a SQL catalog (`ducklake_snapshots`), so listing and querying history is plain SQL. Iceberg stores them as metadata files next to the data (a metadata JSON plus manifest lists), so any engine can read a table with no database, but history lives in files and is listed through a metadata table (`table.snapshots`). The catalog here is Iceberg's local Hadoop catalog (`v2/warehouse`, git-ignored), not MinIO or a REST catalog.
 
+### Run the Iceberg + Trino + streaming part
+Needs the lake from the Airflow steps above (bronze/silver/gold built) and `S3_ACCESS_KEY` / `S3_SECRET_KEY` in `.env`. Tested from empty: 37,760 / 37,024 / 37,024 in Postgres, then all of the below with 0 differing rows. On Windows Git Bash, prefix `docker exec` commands with `MSYS_NO_PATHCONV=1`.
+```bash
+docker compose --profile v2 up -d                        # + S3 (RustFS), Iceberg REST catalog, Trino, Spark
+# one-time: create the bucket (use the keys from .env)
+docker run --rm --network app-log-lakehouse_default -e AWS_ACCESS_KEY_ID=<S3_ACCESS_KEY> -e AWS_SECRET_ACCESS_KEY=<S3_SECRET_KEY> -e AWS_REGION=us-east-1   amazon/aws-cli --endpoint-url http://s3:9000 s3 mb s3://lake
+
+# same jars for every Spark job (Kafka connector only needed by stream_bronze.py)
+SPARK="docker exec spark /opt/spark/bin/spark-submit --conf spark.jars.ivy=/home/spark/.ivy2   --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2"
+export LAKE_CATALOG="postgres:dbname=ducklake host=localhost user=lake password=<LAKE_PG_PASSWORD>"
+python v2/export_inputs.py                               # lake -> v2/data/bronze_1x.parquet (silver input)
+$SPARK v2/silver_spark.py                                # silver in Spark -> v2.silver.events_clean
+$SPARK v2/gold_spark.py                                  # gold in Spark SQL -> rest.gold.* (Iceberg on S3)
+$SPARK v2/stream_bronze.py                               # Kafka -> rest.bronze.raw_events (checkpointed; rerun adds 0 rows)
+python v2/compare_gold_all.py                            # dim_date, dim_item, dim_user, fct_sessions: Trino vs DuckLake
+docker compose --profile v2 exec -T trino trino --execute "SELECT count(*) FROM iceberg.gold.fact_events"
+```
+`v2/compare_gold.py` checks `fact_events` the same way (export instructions in its docstring).
+
 ### DuckLake vs Iceberg (same gold, both built from the same 37,760 events)
 Gold was rebuilt in Spark SQL (`v2/gold_spark.py`) on an Iceberg REST catalog with S3 storage (RustFS) and read back through Trino. `v2/compare_gold.py` and `v2/compare_gold_all.py` compare it with the dbt/DuckLake gold row by row (`EXCEPT ALL` both ways): **all 5 tables match, 0 differing rows** (`fact_events` 37,024 rows, `fct_sessions` 5,831, `dim_user` 486, `dim_item` 200, `dim_date` 8). Two intended differences: `session_length` is stored as `session_length_us` (Iceberg has no interval type), and `fct_sessions.device` is left out of the check because it is `any_value()`.
 
