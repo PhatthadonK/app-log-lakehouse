@@ -2,7 +2,7 @@
 
 Reads the lake READ-ONLY, so run it with the Airflow DAG idle:
 
-    python v2/export_inputs.py
+    python v2/jobs/export_inputs.py
 
 Writes to v2/data/:
   bronze_1x.parquet    bronze.raw_events, one row per Kafka message

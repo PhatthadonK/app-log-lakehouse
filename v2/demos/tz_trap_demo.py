@@ -1,5 +1,9 @@
 """Show why spark.sql.session.timeZone=UTC matters (the Spark twin of the 7-hour dbt bug)."""
 from pyspark.sql import functions as F
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jobs"))  # silver_spark lives in v2/jobs
 from silver_spark import build_spark
 
 spark = build_spark("tz_trap", with_iceberg=False)

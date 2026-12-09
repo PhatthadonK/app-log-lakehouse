@@ -1,7 +1,7 @@
 """Silver layer in PySpark: the same cleaning as dbt/models/silver/events_clean.sql.
 
     spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0 \
-        v2/silver_spark.py [--input v2/data/bronze_1x.parquet]
+        v2/jobs/silver_spark.py [--input v2/data/bronze_1x.parquet]
 
 Writes an Iceberg table v2.silver.events_clean (Hadoop catalog under v2/warehouse).
 
