@@ -57,24 +57,53 @@ An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_source_freshness → dbt
 
 ### v2: Spark, Iceberg, S3 and Trino (optional, `docker compose --profile v2`)
 
+**Data flow.** Both lanes start from the same 37,760 events in Kafka. DuckLake/dbt is the reference; the Iceberg side has to reproduce it. Each dotted line is an `EXCEPT ALL` check in both directions.
+
 ```mermaid
 flowchart LR
-  B[Kafka<br/>app_events] --> S[Spark Structured Streaming<br/>stream_bronze.py]
-  S --> IB[(Iceberg bronze<br/>rest.bronze.raw_events)]
-  DL[(DuckLake silver<br/>Postgres catalog)] -->|export_inputs.py| P[Parquet]
-  P --> SS[Spark silver<br/>silver_spark.py]
-  SS --> SG[Spark SQL gold<br/>gold_spark.py]
-  SG --> IG[(Iceberg gold<br/>rest.gold.*)]
-  IB --- R[Iceberg REST catalog]
-  IG --- R
-  IB --> OS[(S3 / RustFS<br/>bucket lake)]
-  IG --> OS
-  IG --> T[Trino]
-  T --> CMP{compare_gold*.py<br/>EXCEPT ALL both ways}
-  DL --> CMP
+  K["Kafka<br/>37,760 events"]
+
+  subgraph REF["Reference lane: DuckLake + dbt (Postgres catalog)"]
+    direction LR
+    LB[("Bronze")] -->|dbt| LS[("Silver")] -->|dbt| LG[("Gold<br/>5 tables")]
+  end
+
+  subgraph V2["v2 lane: Spark + Iceberg"]
+    direction LR
+    IB[("Bronze<br/>on S3")]
+    IS[("Silver")] -->|"Spark SQL<br/>(gold_spark.py)"| IG[("Gold<br/>5 tables, on S3")]
+  end
+
+  K -->|"loader<br/>(consume_to_bronze.py)"| LB
+  K -->|"Spark streaming<br/>(stream_bronze.py)"| IB
+  LB -->|"export to Parquet,<br/>Spark silver<br/>(export_inputs.py,<br/>silver_spark.py)"| IS
+
+  IB <-.->|"0 rows differ"| LB
+  IS <-.->|"0 rows differ<br/>(compare.py)"| LS
+  IG <-.->|"read via Trino, 0 rows differ<br/>(compare_gold*.py)"| LG
 ```
 
-Both stacks start from the same 37,760 events in Kafka. DuckLake/dbt is the reference; the Iceberg side has to reproduce it.
+Silver on the Spark side is written to a local Iceberg catalog (`v2/warehouse`). Bronze and gold go to the REST catalog on S3.
+
+**Infrastructure.** Which service holds what:
+
+```mermaid
+flowchart TB
+  subgraph WRITE["Writers"]
+    SP["Spark jobs<br/>stream_bronze, silver_spark, gold_spark"]
+  end
+  subgraph STORE["Iceberg storage"]
+    REST["REST catalog<br/>(which metadata is latest)"]
+    S3[("S3 / RustFS, bucket lake<br/>Parquet data + metadata files")]
+  end
+  subgraph READ["Readers"]
+    TR["Trino<br/>used by compare_gold*.py"]
+  end
+  SP -->|"write tables"| REST
+  SP -->|"write files"| S3
+  REST -->|"point to latest"| TR
+  S3 -->|"read files"| TR
+```
 
 ### Key design decisions
 - **ELT, not ETL:** land raw data first, transform inside the lakehouse. Bronze can always be replayed.
