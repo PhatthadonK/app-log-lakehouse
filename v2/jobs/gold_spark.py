@@ -1,6 +1,6 @@
 """Gold layer in Spark SQL: the same 5 tables as dbt/models/gold/*.sql.
 
-    spark-submit v2/gold_spark.py [--silver v2.silver.events_clean] [--target rest]
+    spark-submit v2/jobs/gold_spark.py [--silver v2.silver.events_clean] [--target rest]
 
 Reads the silver Iceberg table and writes <target>.gold.{dim_date,dim_item,dim_user,fact_events,fct_sessions}.
 Packages (Iceberg runtime + AWS bundle) are set in build_spark().

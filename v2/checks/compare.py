@@ -1,12 +1,12 @@
 """Prove "same results, two engines": compare three silver outputs with EXCEPT ALL, both directions.
 
   dbt     v2/data/dbt_silver.parquet        silver.events_clean built by dbt in the lakehouse
-  duckdb  v2/data/out/duckdb_1x.parquet     v2/silver_duckdb.sql run on bronze_1x.parquet
-  spark   v2/data/out/spark_1x.parquet/     v2/silver_spark.py run on bronze_1x.parquet
+  duckdb  v2/data/out/duckdb_1x.parquet     v2/benchmark/silver_duckdb.sql run on bronze_1x.parquet
+  spark   v2/data/out/spark_1x.parquet/     v2/jobs/silver_spark.py run on bronze_1x.parquet
 
 Produce the last two first:
-  docker compose --profile v2 run --rm spark python3 v2/benchmark.py run --engine duckdb --scale 1
-  docker compose --profile v2 run --rm spark /opt/spark/bin/spark-submit v2/benchmark.py run --engine spark --scale 1
+  docker compose --profile v2 run --rm spark python3 v2/benchmark/benchmark.py run --engine duckdb --scale 1
+  docker compose --profile v2 run --rm spark /opt/spark/bin/spark-submit v2/benchmark/benchmark.py run --engine spark --scale 1
 
 Every pair must return 0 rows in both directions. Columns are listed explicitly; dbt's INTERVAL
 column `ingest_delay` is compared as microseconds (ingest_delay_us), like the Spark output.

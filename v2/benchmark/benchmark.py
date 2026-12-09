@@ -3,8 +3,8 @@
 Three modes:
 
   run     one engine, one scale. Runs INSIDE the spark container:
-            python3 v2/benchmark.py run --engine duckdb --scale 10
-            spark-submit v2/benchmark.py run --engine spark --scale 10
+            python3 v2/benchmark/benchmark.py run --engine duckdb --scale 10
+            spark-submit v2/benchmark/benchmark.py run --engine spark --scale 10
   verify  prints the row count of a written output (inside the container)
   all     the driver, run on the HOST (stdlib only). For every engine x scale it starts
           fresh containers with `docker compose run --rm`, 3 times each, and records
@@ -12,7 +12,7 @@ Three modes:
               container start-up excluded: it is measured inside the container)
             * peak memory = /sys/fs/cgroup/memory.peak of that container (includes Spark's
               JVM and the OS page cache for the Parquet it reads and writes: same for both engines)
-          and writes the medians to v2/results.json and v2/results.md.
+          and writes the medians to v2/benchmark/results.json and v2/benchmark/results.md.
 
 Both engines get the same resources: 4 CPUs and 8 GB (docker-compose.yml), DuckDB threads=4 and
 memory_limit=4GB, Spark local[4] and driver memory 4g.
@@ -29,7 +29,7 @@ import time
 
 DATA_DIR = "v2/data"
 OUT_DIR = f"{DATA_DIR}/out"
-SQL_FILE = "v2/silver_duckdb.sql"
+SQL_FILE = "v2/benchmark/silver_duckdb.sql"
 THREADS = 4
 SCALES = [1, 10, 50]
 ENGINES = ["duckdb", "spark"]
@@ -64,7 +64,7 @@ def run_duckdb(scale: int):
 
 
 def run_spark(scale: int):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jobs"))
     from silver_spark import build_spark, to_silver
 
     out = output_path("spark", scale)
@@ -106,9 +106,9 @@ def container(shell: str, timeout: int = 3600) -> str:
 
 def one_run(engine: str, scale: int) -> dict:
     if engine == "duckdb":
-        cmd = f"python3 v2/benchmark.py run --engine duckdb --scale {scale}"
+        cmd = f"python3 v2/benchmark/benchmark.py run --engine duckdb --scale {scale}"
     else:
-        cmd = f"/opt/spark/bin/spark-submit v2/benchmark.py run --engine spark --scale {scale}"
+        cmd = f"/opt/spark/bin/spark-submit v2/benchmark/benchmark.py run --engine spark --scale {scale}"
     output = container(WRAPPER.format(cmd=cmd))
     for line in output.splitlines():
         if line.startswith("BENCH "):
@@ -128,7 +128,7 @@ def drive(repeats: int, scales: list[int], engines: list[str]):
                 r = one_run(engine, scale)
                 runs.append(r)
                 print(f"{engine:7s} {scale:3d}x run {i + 1}/{repeats}: {r['seconds']:7.1f} s  {r['peak_mb']:7.0f} MB", flush=True)
-            out = container(f"python3 v2/benchmark.py verify --engine {engine} --scale {scale}")
+            out = container(f"python3 v2/benchmark/benchmark.py verify --engine {engine} --scale {scale}")
             rows = int(next(line for line in reversed(out.splitlines()) if line.strip().isdigit()))
             results.append({
                 "engine": engine, "scale": scale, "output_rows": rows,
@@ -140,7 +140,7 @@ def drive(repeats: int, scales: list[int], engines: list[str]):
 
 
 def write_results(results: list[dict]):
-    with open("v2/results.json", "w", encoding="utf-8") as f:
+    with open("v2/benchmark/results.json", "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
     by = {(r["engine"], r["scale"]): r for r in results}
     lines = ["| Input rows | Silver rows out | DuckDB (s) | Spark (s) | DuckDB peak MB | Spark peak MB |",
@@ -150,7 +150,7 @@ def write_results(results: list[dict]):
         if d and s:
             lines.append(f"| {37760 * scale:,} | {d['output_rows']:,} | {d['seconds']:.1f} | {s['seconds']:.1f} "
                          f"| {d['peak_mb']:,.0f} | {s['peak_mb']:,.0f} |")
-    with open("v2/results.md", "w", encoding="utf-8") as f:
+    with open("v2/benchmark/results.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print("\n" + "\n".join(lines))
 

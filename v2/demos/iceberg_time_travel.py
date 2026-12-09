@@ -4,7 +4,7 @@ Writes silver in two commits (first the older half of the events, then the rest)
 the table as it was after the first commit.
 
     spark-submit --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0 \
-        v2/iceberg_time_travel.py
+        v2/demos/iceberg_time_travel.py
 
 DuckLake vs Iceberg, what you will see here:
   * DuckLake keeps snapshots as rows in a SQL catalog (ducklake_snapshots, one file or Postgres).
@@ -13,6 +13,10 @@ DuckLake vs Iceberg, what you will see here:
 """
 from pyspark.sql import functions as F
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jobs"))  # silver_spark lives in v2/jobs
 from silver_spark import build_spark, to_silver
 
 TABLE = "v2.silver.events_clean_tt"

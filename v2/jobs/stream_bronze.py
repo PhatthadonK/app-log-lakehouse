@@ -1,6 +1,6 @@
 r"""Kafka -> Iceberg bronze with Spark Structured Streaming.
 
-    spark-submit --conf spark.jars.ivy=/home/spark/.ivy2       --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2       v2/stream_bronze.py
+    spark-submit --conf spark.jars.ivy=/home/spark/.ivy2       --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2       v2/jobs/stream_bronze.py
 
 Set STREAM_MAX_OFFSETS=2000 (docker exec -e ...) to commit many small batches, e.g. to kill-test it.
 """

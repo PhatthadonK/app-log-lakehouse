@@ -3,10 +3,14 @@
 The same instant in all three raw formats must parse to the same UTC value, and junk must be NULL
 (Spark 4's ANSI mode would raise on a plain cast). Same fixture as dbt/models/silver/silver.yml.
 
-    spark-submit v2/test_parse_event_ts.py
+    spark-submit v2/checks/test_parse_event_ts.py
 """
 from datetime import datetime, timezone
 
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "jobs"))  # silver_spark lives in v2/jobs
 from silver_spark import build_spark, parse_event_ts
 
 spark = build_spark("test_parse_event_ts", with_iceberg=False)

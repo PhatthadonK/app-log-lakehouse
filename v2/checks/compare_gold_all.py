@@ -1,8 +1,8 @@
 """Row-by-row check of the other 4 gold tables: Iceberg (read through Trino) vs DuckLake (dbt).
 
-    python v2/compare_gold_all.py
+    python v2/checks/compare_gold_all.py
 
-Needs the v2 stack up (`docker compose --profile v2 up -d`) and gold built by v2/gold_spark.py.
+Needs the v2 stack up (`docker compose --profile v2 up -d`) and gold built by v2/jobs/gold_spark.py.
 Compares against LAKE_CATALOG (default: the local file catalog, built from the same 37,760 events).
 Both sides are cast to the same text form first, so only real value differences show up.
 Expect 0 rows in both directions for every table.

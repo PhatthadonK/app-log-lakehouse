@@ -57,24 +57,53 @@ An **Airflow** DAG runs `ingest_kafka_to_bronze → dbt_source_freshness → dbt
 
 ### v2: Spark, Iceberg, S3 and Trino (optional, `docker compose --profile v2`)
 
+**Data flow.** Both lanes start from the same 37,760 events in Kafka. DuckLake/dbt is the reference; the Iceberg side has to reproduce it. Each dotted line is an `EXCEPT ALL` check in both directions.
+
 ```mermaid
 flowchart LR
-  B[Kafka<br/>app_events] --> S[Spark Structured Streaming<br/>stream_bronze.py]
-  S --> IB[(Iceberg bronze<br/>rest.bronze.raw_events)]
-  DL[(DuckLake silver<br/>Postgres catalog)] -->|export_inputs.py| P[Parquet]
-  P --> SS[Spark silver<br/>silver_spark.py]
-  SS --> SG[Spark SQL gold<br/>gold_spark.py]
-  SG --> IG[(Iceberg gold<br/>rest.gold.*)]
-  IB --- R[Iceberg REST catalog]
-  IG --- R
-  IB --> OS[(S3 / RustFS<br/>bucket lake)]
-  IG --> OS
-  IG --> T[Trino]
-  T --> CMP{compare_gold*.py<br/>EXCEPT ALL both ways}
-  DL --> CMP
+  K["Kafka<br/>37,760 events"]
+
+  subgraph REF["Reference lane: DuckLake + dbt (Postgres catalog)"]
+    direction LR
+    LB[("Bronze")] -->|dbt| LS[("Silver")] -->|dbt| LG[("Gold<br/>5 tables")]
+  end
+
+  subgraph V2["v2 lane: Spark + Iceberg"]
+    direction LR
+    IB[("Bronze<br/>on S3")]
+    IS[("Silver")] -->|"Spark SQL<br/>(gold_spark.py)"| IG[("Gold<br/>5 tables, on S3")]
+  end
+
+  K -->|"loader<br/>(consume_to_bronze.py)"| LB
+  K -->|"Spark streaming<br/>(stream_bronze.py)"| IB
+  LB -->|"export to Parquet,<br/>Spark silver<br/>(export_inputs.py,<br/>silver_spark.py)"| IS
+
+  IB <-.->|"0 rows differ"| LB
+  IS <-.->|"0 rows differ<br/>(compare.py)"| LS
+  IG <-.->|"read via Trino, 0 rows differ<br/>(compare_gold*.py)"| LG
 ```
 
-Both stacks start from the same 37,760 events in Kafka. DuckLake/dbt is the reference; the Iceberg side has to reproduce it.
+Silver on the Spark side is written to a local Iceberg catalog (`v2/warehouse`). Bronze and gold go to the REST catalog on S3.
+
+**Infrastructure.** Which service holds what:
+
+```mermaid
+flowchart TB
+  subgraph WRITE["Writers"]
+    SP["Spark jobs<br/>stream_bronze, silver_spark, gold_spark"]
+  end
+  subgraph STORE["Iceberg storage"]
+    REST["REST catalog<br/>(which metadata is latest)"]
+    S3[("S3 / RustFS, bucket lake<br/>Parquet data + metadata files")]
+  end
+  subgraph READ["Readers"]
+    TR["Trino<br/>used by compare_gold*.py"]
+  end
+  SP -->|"write tables"| REST
+  SP -->|"write files"| S3
+  REST -->|"point to latest"| TR
+  S3 -->|"read files"| TR
+```
 
 ### Key design decisions
 - **ELT, not ETL:** land raw data first, transform inside the lakehouse. Bronze can always be replayed.
@@ -159,23 +188,28 @@ app-log-lakehouse/
 ├── dashboard/
 │   └── app.py                      # Streamlit dashboard over gold
 ├── notebooks/                      # exploration + time travel demo
-├── v2/                             # Spark + Iceberg version (docker compose --profile v2)
+├── v2/                             # Spark + Iceberg version (docker compose --profile v2); see v2/README.md
 │   ├── Dockerfile                  # spark:4.1.2-python3 + DuckDB 1.5.6 in the same image
-│   ├── export_inputs.py            # lake -> Parquet inputs at 1x / 10x / 50x
-│   ├── silver_spark.py             # silver in PySpark (+ Iceberg table); build_spark() with the v2 and rest catalogs
-│   ├── silver_duckdb.sql           # silver as plain DuckDB SQL (dbt's compiled logic)
-│   ├── gold_spark.py               # gold in Spark SQL -> Iceberg on S3 (rest.gold.*)
-│   ├── stream_bronze.py            # Kafka -> Iceberg bronze, Structured Streaming with a checkpoint
-│   ├── compare.py                  # EXCEPT ALL: dbt vs DuckDB vs Spark (silver)
-│   ├── compare_gold.py             # fact_events: Trino vs DuckLake
-│   ├── compare_gold_all.py         # the other 4 gold tables: Trino vs DuckLake
-│   ├── benchmark.py                # runtime + peak memory, median of 3
-│   ├── iceberg_time_travel.py      # snapshots + VERSION AS OF
-│   ├── trino/iceberg.properties    # Trino Iceberg connector -> REST catalog + S3
-│   ├── test_parse_event_ts.py      # timestamp-format fixture shared with the dbt unit test
-│   ├── tz_trap_demo.py             # shows the Spark time zone trap
-│   ├── smoke.py                    # Spark can read the Parquet and load the Iceberg runtime
-│   └── results.json / results.md   # benchmark numbers
+│   ├── README.md                   # folder guide + run order
+│   ├── jobs/                       # the pipeline code
+│   │   ├── export_inputs.py        # lake -> Parquet inputs at 1x / 10x / 50x
+│   │   ├── silver_spark.py         # silver in PySpark (+ Iceberg table); build_spark() with the v2 and rest catalogs
+│   │   ├── gold_spark.py           # gold in Spark SQL -> Iceberg on S3 (rest.gold.*)
+│   │   └── stream_bronze.py        # Kafka -> Iceberg bronze, Structured Streaming with a checkpoint
+│   ├── checks/                     # proofs against DuckLake / dbt
+│   │   ├── compare.py              # EXCEPT ALL: dbt vs DuckDB vs Spark (silver)
+│   │   ├── compare_gold.py         # fact_events: Trino vs DuckLake
+│   │   ├── compare_gold_all.py     # the other 4 gold tables: Trino vs DuckLake
+│   │   └── test_parse_event_ts.py  # timestamp-format fixture shared with the dbt unit test
+│   ├── benchmark/
+│   │   ├── benchmark.py            # runtime + peak memory, median of 3
+│   │   ├── silver_duckdb.sql       # silver as plain DuckDB SQL (dbt's compiled logic)
+│   │   └── results.json / results.md   # benchmark numbers
+│   ├── demos/
+│   │   ├── iceberg_time_travel.py  # snapshots + VERSION AS OF
+│   │   ├── tz_trap_demo.py         # shows the Spark time zone trap
+│   │   └── smoke.py                # Spark can read the Parquet and load the Iceberg runtime
+│   └── trino/iceberg.properties    # Trino Iceberg connector -> REST catalog + S3
 ├── docs/                           # architecture + Airflow + dashboard screenshots, v1 review gaps
 └── README.md
 ```
@@ -437,14 +471,14 @@ v2 answers four questions: does Spark give the same silver as dbt, and when is i
 The same silver cleaning, written twice: as DuckDB SQL (dbt's logic) and as PySpark. Same input file, same output (Parquet), same container with 4 CPUs and 8 GB.
 
 ```bash
-python v2/export_inputs.py                                  # lake -> v2/data/*.parquet (1x, 10x, 50x), Airflow idle
+python v2/jobs/export_inputs.py                                  # lake -> v2/data/*.parquet (1x, 10x, 50x), Airflow idle
 docker compose --profile v2 build spark
-python v2/benchmark.py all --repeats 3                      # driver on the host, runs in fresh containers
+python v2/benchmark/benchmark.py all --repeats 3                      # driver on the host, runs in fresh containers
 ```
 
 #### Same results, two engines
 
-`v2/compare.py` reads three outputs and runs `A EXCEPT ALL B` in both directions for each pair, on all 16 columns:
+`v2/checks/compare.py` reads three outputs and runs `A EXCEPT ALL B` in both directions for each pair, on all 16 columns:
 
 | Pair | Rows only in one side |
 |---|---|
@@ -454,7 +488,7 @@ python v2/benchmark.py all --repeats 3                      # driver on the host
 
 All three have 37,024 rows. I checked the check: shifting 5 timestamps by 7 hours makes it report exactly those 5 rows.
 
-The Spark time zone trap is real. With a session time zone of `Asia/Bangkok`, `2026/11/28 05:00:00` is stored as `2026-11-27 22:00 UTC`. So the session is pinned to UTC, and `v2/test_parse_event_ts.py` reuses the dbt unit test fixture (3 formats, same instant).
+The Spark time zone trap is real. With a session time zone of `Asia/Bangkok`, `2026/11/28 05:00:00` is stored as `2026-11-27 22:00 UTC`. So the session is pinned to UTC, and `v2/checks/test_parse_event_ts.py` reuses the dbt unit test fixture (3 formats, same instant).
 
 Other differences from the dbt model:
 - **ANSI mode:** Spark 4 raises an error on a bad cast, so the code uses `try_cast` and `try_to_timestamp`.
@@ -471,7 +505,7 @@ Median of 3 runs, each in a fresh container. Runtime is the whole engine process
 | 377,600 | 370,240 | 0.8 | 18.5 | 271 | 1,138 |
 | 1,888,000 | 1,851,200 | 2.5 | 22.0 | 806 | 1,704 |
 
-Per-run numbers are in `v2/results.json`.
+Per-run numbers are in `v2/benchmark/results.json`.
 
 **What this shows:** DuckDB is faster and lighter at every size I tested. The gap narrows as data grows (27× faster at 1×, 9× at 50×), because Spark's time barely moves (16 → 22 s): most of it is fixed cost for the JVM, planning and task scheduling. DuckDB's time grows with the data (0.6 → 2.5 s). I did not reach a crossover at 1.9 million rows, and I did not measure beyond that.
 
@@ -495,17 +529,17 @@ docker run --rm --network app-log-lakehouse_default -e AWS_ACCESS_KEY_ID=<S3_ACC
 # same jars for every Spark job (Kafka connector only needed by stream_bronze.py)
 SPARK="docker exec spark /opt/spark/bin/spark-submit --conf spark.jars.ivy=/home/spark/.ivy2   --packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.apache.iceberg:iceberg-aws-bundle:1.11.0,org.apache.spark:spark-sql-kafka-0-10_2.13:4.1.2"
 export LAKE_CATALOG="postgres:dbname=ducklake host=localhost user=lake password=<LAKE_PG_PASSWORD>"
-python v2/export_inputs.py                               # lake -> v2/data/bronze_1x.parquet (silver input)
-$SPARK v2/silver_spark.py                                # silver in Spark -> v2.silver.events_clean
-$SPARK v2/gold_spark.py                                  # gold in Spark SQL -> rest.gold.* (Iceberg on S3)
-$SPARK v2/stream_bronze.py                               # Kafka -> rest.bronze.raw_events (checkpointed; rerun adds 0 rows)
-python v2/compare_gold_all.py                            # dim_date, dim_item, dim_user, fct_sessions: Trino vs DuckLake
+python v2/jobs/export_inputs.py                               # lake -> v2/data/bronze_1x.parquet (silver input)
+$SPARK v2/jobs/silver_spark.py                                # silver in Spark -> v2.silver.events_clean
+$SPARK v2/jobs/gold_spark.py                                  # gold in Spark SQL -> rest.gold.* (Iceberg on S3)
+$SPARK v2/jobs/stream_bronze.py                               # Kafka -> rest.bronze.raw_events (checkpointed; rerun adds 0 rows)
+python v2/checks/compare_gold_all.py                            # dim_date, dim_item, dim_user, fct_sessions: Trino vs DuckLake
 docker compose --profile v2 exec -T trino trino --execute "SELECT count(*) FROM iceberg.gold.fact_events"
 ```
-`v2/compare_gold.py` checks `fact_events` the same way (export instructions in its docstring). The Spark flags matter: `--packages` must be on the command line (a `spark.jars.packages` setting in code is ignored under `spark-submit`), and `spark.jars.ivy` must point to a writable folder.
+`v2/checks/compare_gold.py` checks `fact_events` the same way (export instructions in its docstring). The Spark flags matter: `--packages` must be on the command line (a `spark.jars.packages` setting in code is ignored under `spark-submit`), and `spark.jars.ivy` must point to a writable folder.
 
 #### Gold on Iceberg matches DuckLake
-Gold was rebuilt in Spark SQL (`v2/gold_spark.py`) on an Iceberg REST catalog with S3 storage (RustFS) and read back through Trino. `v2/compare_gold.py` and `v2/compare_gold_all.py` compare it with the dbt/DuckLake gold row by row (`EXCEPT ALL` both ways): **all 5 tables match, 0 differing rows** (`fact_events` 37,024 rows, `fct_sessions` 5,831, `dim_user` 486, `dim_item` 200, `dim_date` 8).
+Gold was rebuilt in Spark SQL (`v2/jobs/gold_spark.py`) on an Iceberg REST catalog with S3 storage (RustFS) and read back through Trino. `v2/checks/compare_gold.py` and `v2/checks/compare_gold_all.py` compare it with the dbt/DuckLake gold row by row (`EXCEPT ALL` both ways): **all 5 tables match, 0 differing rows** (`fact_events` 37,024 rows, `fct_sessions` 5,831, `dim_user` 486, `dim_item` 200, `dim_date` 8).
 
 Two intended differences: `session_length` is stored as `session_length_us` (Iceberg has no interval type), and `fct_sessions.device` is left out of the check because it is `any_value()`. Porting the SQL from DuckDB to Spark needed several dialect changes where a silent mismatch could hide, for example `isodow(d)` becomes `weekday(d) + 1` (not `dayofweek`, which counts from Sunday), `arg_min` becomes `min_by`, and an interval becomes a difference of `unix_micros`.
 
@@ -526,7 +560,7 @@ Takeaway: for one node and one team, DuckLake gives the same answers with far le
 
 #### Iceberg time travel
 
-`v2/iceberg_time_travel.py` writes silver as an Iceberg table in two commits (local Hadoop catalog in `v2/warehouse`, git-ignored), then reads the first one back:
+`v2/demos/iceberg_time_travel.py` writes silver as an Iceberg table in two commits (local Hadoop catalog in `v2/warehouse`, git-ignored), then reads the first one back:
 
 | Snapshot | Rows (`VERSION AS OF`) |
 |---:|---:|
@@ -537,7 +571,7 @@ DuckLake stores snapshots as rows in a SQL catalog (`ducklake_snapshots`), so li
 
 ### Streaming: Kafka → Iceberg bronze
 
-`v2/stream_bronze.py` reads the `app_events` topic with Spark Structured Streaming and appends to `rest.bronze.raw_events`. It uses the `availableNow` trigger (drain what is in Kafka, then stop) and a checkpoint in `v2/checkpoints/stream_bronze`. The checkpoint is the Spark twin of the loader's "seek to `max(offset) + 1`": it is the offset store, so deleting it re-reads everything.
+`v2/jobs/stream_bronze.py` reads the `app_events` topic with Spark Structured Streaming and appends to `rest.bronze.raw_events`. It uses the `availableNow` trigger (drain what is in Kafka, then stop) and a checkpoint in `v2/checkpoints/stream_bronze`. The checkpoint is the Spark twin of the loader's "seek to `max(offset) + 1`": it is the offset store, so deleting it re-reads everything.
 
 **Correctness (read through Trino):**
 - 37,760 rows with 37,760 distinct `(partition, offset)` pairs.
